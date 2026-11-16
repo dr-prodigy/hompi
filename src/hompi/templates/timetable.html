@@ -191,7 +191,7 @@
         border-spacing: 0;
         font-size: 0.88rem;
         text-align: center;
-        min-width: 860px;
+        min-width: 650px;
     }
 
     .program-table th,
@@ -199,6 +199,10 @@
         padding: 0.75rem 0.6rem;
         border-bottom: 1px solid rgba(255, 255, 255, 0.06);
         border-right: 1px solid rgba(255, 255, 255, 0.06);
+        vertical-align: top;
+    }
+
+    .program-table th {
         vertical-align: middle;
     }
 
@@ -238,13 +242,38 @@
     }
 
     .day-header {
-        min-width: 100px;
+        min-width: 180px;
+        padding: 0.85rem 0.75rem;
     }
 
     .day-header-title {
         display: block;
-        font-size: 0.95rem;
+        font-size: 1rem;
         font-weight: 600;
+        color: var(--text-main);
+        letter-spacing: 0.2px;
+    }
+
+    .day-header-days {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.3rem;
+        margin-top: 0.45rem;
+    }
+
+    .day-pill {
+        display: inline-flex;
+        align-items: center;
+        font-size: 0.74rem;
+        color: var(--accent-blue);
+        background: rgba(56, 189, 248, 0.1);
+        border: 1px solid rgba(56, 189, 248, 0.22);
+        padding: 0.18rem 0.48rem;
+        border-radius: 6px;
+        font-weight: 500;
+        white-space: nowrap;
+        line-height: 1.25;
     }
 
     .day-header-badge {
@@ -332,63 +361,66 @@
         color: var(--text-main);
     }
 
-    /* Daytypes Grid */
-    .daytypes-grid {
+    /* Cell layout and Area badges */
+    .cell-content {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        width: 100%;
+        height: 100%;
+        box-sizing: border-box;
+    }
+
+    .cell-content.has-areas {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-        gap: 1.25rem;
-        margin-top: 0.5rem;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.45rem;
+        align-items: stretch;
     }
 
-    .daytype-card {
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 14px;
-        padding: 1.15rem;
+    .cell-content:not(.has-areas) .temp-badge {
+        width: 100%;
+    }
+
+    .cell-content.has-areas .temp-badge {
+        width: 100%;
+        height: 100%;
+        min-height: 48px;
+        box-sizing: border-box;
+    }
+
+    .area-badges {
         display: flex;
         flex-direction: column;
-        gap: 0.75rem;
+        justify-content: stretch;
+        gap: 0.25rem;
+        width: 100%;
+        height: 100%;
+        box-sizing: border-box;
     }
 
-    .daytype-header {
+    .area-badge {
         display: flex;
-        justify-content: space-between;
-        align-items: baseline;
-        gap: 0.5rem;
-    }
-
-    .daytype-name {
-        font-size: 1.05rem;
-        font-weight: 500;
-        color: var(--text-main);
-    }
-
-    .daytype-days {
-        font-size: 0.78rem;
-        color: var(--accent-blue);
-    }
-
-    .daytype-slots {
-        display: flex;
-        flex-direction: column;
-        gap: 0.4rem;
-    }
-
-    .daytype-slot-row {
-        display: flex;
-        justify-content: space-between;
         align-items: center;
-        font-size: 0.85rem;
-        padding: 0.35rem 0.6rem;
-        border-radius: 8px;
-        background: rgba(255, 255, 255, 0.02);
-        border: 1px solid rgba(255, 255, 255, 0.04);
+        justify-content: center;
+        padding: 0.2rem 0.4rem;
+        border-radius: 6px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        text-align: center;
+        letter-spacing: 0.2px;
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        transition: all 0.2s ease;
+        flex: 1 1 0;
+        min-height: 20px;
+        box-sizing: border-box;
     }
 
-    .daytype-time {
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
-        color: var(--text-muted);
+    .area-badge:hover {
+        filter: brightness(1.15);
     }
 
     @media (max-width: 768px) {
@@ -458,14 +490,6 @@
         </table>
     </div>
 </section>
-
-<!-- Day Programs Breakdown Card -->
-<section class="card section-card" id="daytypes-section">
-    <h2><i data-lucide="list-checks"></i> Day Programs Breakdown</h2>
-    <div class="daytypes-grid" id="daytypes-grid">
-        <p class="empty-hint">Loading day configurations...</p>
-    </div>
-</section>
 {% endblock %}
 
 {% block scripts %}
@@ -491,14 +515,6 @@
     function formatTemp(val) {
         if (val === null || val === undefined || isNaN(Number(val))) return '—';
         return Number(val).toFixed(1) + ' °C';
-    }
-
-    function formatHhmm(hhmm) {
-        if (hhmm === null || hhmm === undefined) return '--:--';
-        const n = Number(hhmm);
-        const h = Math.floor(n / 100);
-        const m = n % 100;
-        return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
     }
 
     async function fetchTimetableData(timetableId) {
@@ -571,13 +587,20 @@
         const theadRow = document.getElementById('table-head-row');
         theadRow.innerHTML = '<th class="time-col-header">Time Slot</th>';
 
-        const days = data.days || [];
-        days.forEach(d => {
+        const dayTypes = data.day_types || [];
+        dayTypes.forEach(dt => {
             const th = document.createElement('th');
             th.className = 'day-header';
-            th.innerHTML = '<span class="day-header-title">' + d.label + '</span>' +
-                           '<span class="day-header-badge" title="' + d.day_type_desc + '">' +
-                           d.day_type_desc + '</span>';
+            const daysList = (dt.days_using || []).join(', ');
+            const daysPills = (dt.days_using || []).map(day =>
+                '<span class="day-pill">' + day + '</span>'
+            ).join('');
+
+            th.setAttribute('aria-label', dt.description + ': ' + daysList);
+            th.innerHTML = '<span class="day-header-title">' + dt.description + '</span>' +
+                           '<div class="day-header-days" title="Days: ' + daysList + '">' +
+                           daysPills +
+                           '</div>';
             theadRow.appendChild(th);
         });
 
@@ -586,7 +609,7 @@
 
         const timeSlots = data.time_slots || [];
         if (timeSlots.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="' + (days.length + 1) + '" class="empty-hint">No time slots found.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="' + (dayTypes.length + 1) + '" class="empty-hint">No time slots found.</td></tr>';
             return;
         }
 
@@ -597,15 +620,40 @@
             timeTd.textContent = slot.time_label;
             tr.appendChild(timeTd);
 
-            days.forEach(d => {
+            dayTypes.forEach(dt => {
                 const td = document.createElement('td');
-                const slotData = (slot.days && slot.days[d.key]) ? slot.days[d.key] : null;
+                const slotData = (slot.day_types && (slot.day_types[dt.id] || slot.day_types[String(dt.id)]))
+                    ? (slot.day_types[dt.id] || slot.day_types[String(dt.id)])
+                    : (slot.days && dt.day_keys_using && dt.day_keys_using.length > 0)
+                        ? slot.days[dt.day_keys_using[0]]
+                        : ((data.days || []).find(d => Number(d.day_type_id) === Number(dt.id)) && slot.days)
+                            ? slot.days[(data.days.find(d => Number(d.day_type_id) === Number(dt.id))).key]
+                            : null;
+
                 if (slotData) {
                     const presetClass = getPresetClass(slotData.temp_desc);
-                    td.innerHTML = '<div class="temp-badge ' + presetClass + '">' +
-                                   '<span class="temp-name">' + slotData.temp_desc + '</span>' +
-                                   '<span class="temp-degrees">' + formatTemp(slotData.temp_c) + '</span>' +
-                                   '</div>';
+                    const areas = slotData.areas || [];
+                    const hasAreas = areas.length > 0;
+                    let html = '<div class="cell-content' + (hasAreas ? ' has-areas' : '') + '">' +
+                               '<div class="temp-badge ' + presetClass + '">' +
+                               '<span class="temp-name">' + slotData.temp_desc + '</span>' +
+                               '<span class="temp-degrees">' + formatTemp(slotData.temp_c) + '</span>' +
+                               '</div>';
+
+                    if (hasAreas) {
+                        html += '<div class="area-badges">';
+                        areas.forEach(a => {
+                            const aPresetClass = getPresetClass(a.temp_desc);
+                            const tooltip = a.area_name + ': ' + a.temp_desc + ' (' + formatTemp(a.temp_c) + ')';
+                            html += '<div class="area-badge ' + aPresetClass + '" title="' + tooltip + '">' +
+                                    a.area_name +
+                                    '</div>';
+                        });
+                        html += '</div>';
+                    }
+
+                    html += '</div>';
+                    td.innerHTML = html;
                 } else {
                     td.innerHTML = '<span class="text-muted">—</span>';
                 }
@@ -613,43 +661,6 @@
             });
 
             tbody.appendChild(tr);
-        });
-    }
-
-    function renderDayTypes(data) {
-        const grid = document.getElementById('daytypes-grid');
-        grid.innerHTML = '';
-
-        const dayTypes = data.day_types || [];
-        if (dayTypes.length === 0) {
-            grid.innerHTML = '<p class="empty-hint">No day type configurations available.</p>';
-            return;
-        }
-
-        dayTypes.forEach(dt => {
-            const card = document.createElement('div');
-            card.className = 'daytype-card';
-
-            const daysList = (dt.days_using || []).join(', ');
-            let html = '<div class="daytype-header">' +
-                       '<span class="daytype-name">' + dt.description + '</span>' +
-                       '<span class="daytype-days">' + daysList + '</span>' +
-                       '</div>' +
-                       '<div class="daytype-slots">';
-
-            (dt.slots || []).forEach(s => {
-                const presetClass = getPresetClass(s.temp_desc);
-                html += '<div class="daytype-slot-row">' +
-                        '<span class="daytype-time">' + formatHhmm(s.time_hhmm) + '</span>' +
-                        '<span class="legend-item ' + presetClass + '">' +
-                        s.temp_desc + ' (' + formatTemp(s.temp_c) + ')' +
-                        '</span>' +
-                        '</div>';
-            });
-
-            html += '</div>';
-            card.innerHTML = html;
-            grid.appendChild(card);
         });
     }
 
@@ -661,7 +672,6 @@
             renderSelect(data.timetables, data.active_timetable_id, data.selected_timetable_id);
             renderSummary(data);
             renderProgramTable(data);
-            renderDayTypes(data);
             lucide.createIcons();
 
             // Keep URL updated with ?id=

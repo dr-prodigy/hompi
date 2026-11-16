@@ -237,29 +237,59 @@ def _build_timetable_data(timetable_id=None, dbmgr=None):
         day_slots = {}
         unique_times = set()
         days_meta = []
+        day_type_slots = {}
         for key, label, short_label in valid_days:
             dt_id = ttb_dict[key]
-            dt_cur = dbmgr.query(
-                "SELECT description FROM gm_timetable_day_type WHERE id = ?",
-                (dt_id,),
-            )
-            dt_row = dt_cur.fetchone()
-            dt_desc = dt_row[0] if dt_row else 'Type {}'.format(dt_id)
-            slots_cur = dbmgr.query(
-                """
-                SELECT td.orderby, td.time_hhmm, t.id AS temp_id,
-                       t.description AS temp_desc, t.temp_c
-                FROM gm_timetable_type_data td
-                JOIN gm_temp t ON td.temp_id = t.id
-                WHERE td.day_type_id = ?
-                ORDER BY td.orderby, td.time_hhmm
-                """,
-                (dt_id,),
-            )
-            slots = [
-                dict((slots_cur.description[i][0], val) for i, val in enumerate(r))
-                for r in slots_cur.fetchall()
-            ]
+            if dt_id not in day_type_slots:
+                dt_cur = dbmgr.query(
+                    "SELECT description FROM gm_timetable_day_type WHERE id = ?",
+                    (dt_id,),
+                )
+                dt_row = dt_cur.fetchone()
+                dt_desc = dt_row[0] if dt_row else 'Type {}'.format(dt_id)
+                slots_cur = dbmgr.query(
+                    """
+                    SELECT td.id, td.orderby, td.time_hhmm, t.id AS temp_id,
+                           t.description AS temp_desc, t.temp_c
+                    FROM gm_timetable_type_data td
+                    JOIN gm_temp t ON td.temp_id = t.id
+                    WHERE td.day_type_id = ?
+                    ORDER BY td.orderby, td.time_hhmm
+                    """,
+                    (dt_id,),
+                )
+                slots = [
+                    dict((slots_cur.description[i][0], val) for i, val in enumerate(r))
+                    for r in slots_cur.fetchall()
+                ]
+                for s in slots:
+                    unique_times.add(s['time_hhmm'])
+                    s['areas'] = []
+                    try:
+                        area_cur = dbmgr.query(
+                            """
+                            SELECT ttda.id, ttda.area_id, a.area_name, ttda.temp_id,
+                                   t.description AS temp_desc, t.temp_c
+                            FROM gm_timetable_type_data_area ttda
+                            JOIN gm_area a ON ttda.area_id = a.id
+                            JOIN gm_temp t ON ttda.temp_id = t.id
+                            WHERE ttda.timetable_type_data_id = ?
+                              AND ttda.area_id IS NOT NULL
+                              AND (a.enabled IS NULL OR a.enabled = 1)
+                            ORDER BY a.id
+                            """,
+                            (s['id'],),
+                        )
+                        s['areas'] = [
+                            dict((area_cur.description[i][0], val) for i, val in enumerate(ar))
+                            for ar in area_cur.fetchall()
+                        ]
+                    except Exception:
+                        pass
+                day_type_slots[dt_id] = (dt_desc, slots)
+            else:
+                dt_desc, slots = day_type_slots[dt_id]
+
             day_slots[key] = {
                 'day_type_id': dt_id,
                 'day_type_desc': dt_desc,
@@ -272,14 +302,35 @@ def _build_timetable_data(timetable_id=None, dbmgr=None):
                 'day_type_id': dt_id,
                 'day_type_desc': dt_desc,
             })
-            for s in slots:
-                unique_times.add(s['time_hhmm'])
 
         time_points = sorted(list(unique_times)) if unique_times else [0]
         intervals = []
         for i, t in enumerate(time_points):
             next_t = time_points[i + 1] if i + 1 < len(time_points) else 2400
             intervals.append((t, next_t))
+
+        distinct_dt = []
+        seen_dt = set()
+        for d in days_meta:
+            dt_id = d['day_type_id']
+            if dt_id not in seen_dt:
+                seen_dt.add(dt_id)
+                distinct_dt.append({
+                    'id': dt_id,
+                    'description': d['day_type_desc'],
+                    'days_using': [
+                        item['label'] for item in days_meta
+                        if item['day_type_id'] == dt_id
+                    ],
+                    'short_days_using': [
+                        item['short_label'] for item in days_meta
+                        if item['day_type_id'] == dt_id
+                    ],
+                    'day_keys_using': [
+                        item['key'] for item in days_meta
+                        if item['day_type_id'] == dt_id
+                    ],
+                })
 
         time_slots = []
         temps_seen = {}
@@ -293,6 +344,7 @@ def _build_timetable_data(timetable_id=None, dbmgr=None):
                 'time_end': t_end,
                 'time_label': t_label,
                 'days': {},
+                'day_types': {},
             }
             for key, _, _ in valid_days:
                 slots = day_slots[key]['slots']
@@ -311,23 +363,41 @@ def _build_timetable_data(timetable_id=None, dbmgr=None):
                         'description': active['temp_desc'],
                         'temp_c': active['temp_c'],
                     }
-            time_slots.append(slot_row)
+                    for area_item in active.get('areas', []):
+                        if area_item['temp_id'] not in temps_seen:
+                            temps_seen[area_item['temp_id']] = {
+                                'id': area_item['temp_id'],
+                                'description': area_item['temp_desc'],
+                                'temp_c': area_item['temp_c'],
+                            }
 
-        distinct_dt = []
-        seen_dt = set()
-        for d in days_meta:
-            dt_id = d['day_type_id']
-            if dt_id not in seen_dt:
-                seen_dt.add(dt_id)
-                distinct_dt.append({
-                    'id': dt_id,
-                    'description': d['day_type_desc'],
-                    'days_using': [
-                        item['label'] for item in days_meta
-                        if item['day_type_id'] == dt_id
-                    ],
-                    'slots': day_slots[d['key']]['slots'],
-                })
+            for dt in distinct_dt:
+                dt_id = dt['id']
+                slots = day_type_slots[dt_id][1]
+                active = None
+                for s in slots:
+                    if s['time_hhmm'] <= t_start:
+                        active = s
+                    else:
+                        break
+                if not active and slots:
+                    active = slots[0]
+                slot_row['day_types'][str(dt_id)] = active
+                if active:
+                    temps_seen[active['temp_id']] = {
+                        'id': active['temp_id'],
+                        'description': active['temp_desc'],
+                        'temp_c': active['temp_c'],
+                    }
+                    for area_item in active.get('areas', []):
+                        if area_item['temp_id'] not in temps_seen:
+                            temps_seen[area_item['temp_id']] = {
+                                'id': area_item['temp_id'],
+                                'description': area_item['temp_desc'],
+                                'temp_c': area_item['temp_c'],
+                            }
+
+            time_slots.append(slot_row)
 
         return {
             'timetables': timetables,

@@ -254,6 +254,13 @@ def test_timetable_page_renders(monkeypatch):
     assert b'timetable-select' in rv.data
     assert b'program-table' in rv.data
     assert b'active-badge' in rv.data
+    assert b'day-pill' in rv.data
+    assert b'day-header-days' in rv.data
+    assert b'area-badge' in rv.data
+    assert b'cell-content' in rv.data
+    assert b'has-areas' in rv.data
+    assert b'daytypes-section' not in rv.data
+    assert b'Day Programs Breakdown' not in rv.data
 
 
 def test_timetable_page_back_link_preserves_api_key(monkeypatch):
@@ -351,6 +358,96 @@ def test_build_timetable_data_helper():
     # Test loading non-existent timetable
     data_none = _build_timetable_data(999999)
     assert data_none is None
+
+
+def test_timetable_day_type_grouping(monkeypatch):
+    """Test grouping days under gm_timetable_day_type for timetable visualization."""
+    import json
+    from hompi import api as api_mod
+    from hompi.api import _build_timetable_data
+
+    # Timetable 2: Automatic
+    data_tt2 = _build_timetable_data(2)
+    assert data_tt2 is not None
+    assert 'day_types' in data_tt2
+
+    day_types_tt2 = {dt['description']: dt for dt in data_tt2['day_types']}
+    assert 'Weekday' in day_types_tt2
+    assert day_types_tt2['Weekday']['days_using'] == [
+        'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'
+    ]
+    assert day_types_tt2['Weekday']['short_days_using'] == [
+        'Mon', 'Tue', 'Wed', 'Thu', 'Fri'
+    ]
+    assert day_types_tt2['Weekday']['day_keys_using'] == [
+        'monday', 'tuesday', 'wednesday', 'thursday', 'friday'
+    ]
+
+    assert 'Pre-holiday' in day_types_tt2
+    assert day_types_tt2['Pre-holiday']['days_using'] == ['Saturday', 'Pre-holiday']
+
+    assert 'Holiday' in day_types_tt2
+    assert day_types_tt2['Holiday']['days_using'] == ['Sunday', 'Holiday']
+
+    assert 'slots' not in day_types_tt2['Weekday']
+
+    weekday_id = str(day_types_tt2['Weekday']['id'])
+    preholiday_id = str(day_types_tt2['Pre-holiday']['id'])
+    holiday_id = str(day_types_tt2['Holiday']['id'])
+
+    # In time_slots, verify specific area programming in timetable 2
+    slot_interval_1800 = next(
+        s for s in data_tt2['time_slots'] if s['time_start'] == 1800
+    )
+    weekday_active = slot_interval_1800['day_types'][weekday_id]
+    assert len(weekday_active['areas']) == 4
+    area_names = [a['area_name'] for a in weekday_active['areas']]
+    assert 'Cucina' in area_names
+    assert 'Soggiorno' in area_names
+    assert 'Camera' in area_names
+    assert 'Cameretta' in area_names
+    # Check Cucina preset is Comfort, Camera is Economy
+    cucina = next(a for a in weekday_active['areas'] if a['area_name'] == 'Cucina')
+    camera = next(a for a in weekday_active['areas'] if a['area_name'] == 'Camera')
+    assert cucina['temp_desc'] == 'Comfort'
+    assert camera['temp_desc'] == 'Economy'
+
+    # Slot with no specific area programming has empty areas
+    slot_interval_0000 = next(
+        s for s in data_tt2['time_slots'] if s['time_start'] == 0
+    )
+    assert slot_interval_0000['day_types'][weekday_id]['areas'] == []
+
+    # Verify each time_slot contains day_types mapping
+    assert len(data_tt2['time_slots']) > 0
+    first_slot = data_tt2['time_slots'][0]
+    assert 'day_types' in first_slot
+    assert weekday_id in first_slot['day_types']
+    assert preholiday_id in first_slot['day_types']
+    assert holiday_id in first_slot['day_types']
+
+    # Timetable 1: Manual (all days assigned to Manual day_type)
+    data_tt1 = _build_timetable_data(1)
+    assert data_tt1 is not None
+    assert len(data_tt1['day_types']) == 1
+    assert data_tt1['day_types'][0]['description'] == 'Manual'
+    assert len(data_tt1['day_types'][0]['days_using']) == 9
+    assert 'Monday' in data_tt1['day_types'][0]['days_using']
+    assert 'Pre-holiday' in data_tt1['day_types'][0]['days_using']
+    assert 'Holiday' in data_tt1['day_types'][0]['days_using']
+
+    # Test via JSON endpoint
+    monkeypatch.setattr(api_mod, 'API_KEY', '')
+    client = app.test_client()
+    rv = client.get(f'{API_PREFIX}/_timetable_data/2')
+    assert rv.status_code == 200
+    res_data = json.loads(rv.data)
+    assert 'day_types' in res_data
+    assert len(res_data['day_types']) == 3
+    dt_names = [dt['description'] for dt in res_data['day_types']]
+    assert 'Weekday' in dt_names
+    assert res_data['time_slots'][0]['day_types'][weekday_id] is not None
+
 
 
 
