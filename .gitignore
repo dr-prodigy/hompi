@@ -9,6 +9,7 @@ config.yml
 *.jpg
 *.jpeg
 /venv*
+/.venv*
 *.egg-info/
 .eggs/
 dist/
