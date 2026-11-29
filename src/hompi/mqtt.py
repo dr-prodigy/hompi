@@ -95,8 +95,8 @@ class MQTT:
             for area_id in self.__areas.keys():
                 area = self.__areas[area_id]
                 # accept updates both from main and secondary MQTT device
-                if area['topic'] == msg.topic or \
-                    ('topic2' in area.keys() and area['topic2'] == msg_topic):
+                if area['topic_mqtt_temp'] == msg.topic or \
+                    ('topic_mqtt_trv' in area.keys() and area['topic_mqtt_trv'] == msg_topic):
                     cur_area = self.__io_status.areas[area_id]
                     cur_area["last_update"] = datetime.now().isoformat()
                     cur_area['temp_calibration'] = area['calibration']
@@ -104,7 +104,7 @@ class MQTT:
                     cur_temp_c = float(temp.group(1)) if temp else 999
                     req_temp_c = 0
                     # consider main MQTT device current temperature only
-                    if area['topic'] == msg.topic:
+                    if area['topic_mqtt_temp'] == msg.topic:
                         cur_area['cur_temp_c'] = cur_temp_c
 
                     if area['req_temp_c_regex']:
@@ -164,13 +164,13 @@ class MQTT:
                 if not area['subscribed']:
                     if not self.__connect(): return
                     if area['mqtt_temp_name'] != '**INTERNAL**':
-                        self.__subscribe(area['topic'])
+                        self.__subscribe(area['topic_mqtt_temp'])
                         log_stdout('MQTT',
-                                'Area: {} - subscribe ({})'.format(area['area_name'], area['topic']), LOG_INFO)
-                    if 'topic2' in area.keys():
-                        self.__subscribe(area['topic2'])
+                                'Area: {} - subscribe ({})'.format(area['area_name'], area['topic_mqtt_temp']), LOG_INFO)
+                    if 'topic_mqtt_trv' in area.keys():
+                        self.__subscribe(area['topic_mqtt_trv'])
                         log_stdout('MQTT',
-                                'Area: {} - subscribe ({})'.format(area['area_name'], area['topic2']), LOG_INFO)
+                                'Area: {} - subscribe ({})'.format(area['area_name'], area['topic_mqtt_trv']), LOG_INFO)
                     area['subscribed'] = True
             # publish updates
             for area_id in self.__io_status.areas.keys():
@@ -184,13 +184,13 @@ class MQTT:
                  mqtt_trv_name, mqtt_trv_publish_payload):
         self.__areas[area_id] = \
             { 'area_name': area_name, 'mqtt_temp_name': mqtt_temp_name,
-              'topic': '{}/{}'.format(config.MQTT_BASE_TOPIC, mqtt_temp_name),
+              'topic_mqtt_temp': '{}/{}'.format(config.MQTT_BASE_TOPIC, mqtt_temp_name),
               'cur_temp_c_regex': cur_temp_c_regex, 'req_temp_c_regex': req_temp_c_regex,
               'calibration': calibration, 'mqtt_trv_name': mqtt_trv_name,
               'mqtt_trv_publish_payload': mqtt_trv_publish_payload,
               'subscribed': False }
         if mqtt_trv_name and mqtt_trv_name != mqtt_temp_name:
-            self.__areas[area_id]['topic2'] = '{}/{}'.format(config.MQTT_BASE_TOPIC, mqtt_trv_name)
+            self.__areas[area_id]['topic_mqtt_trv'] = '{}/{}'.format(config.MQTT_BASE_TOPIC, mqtt_trv_name)
 
     def cleanup(self):
         log_stdout('MQTT', 'Cleanup', LOG_INFO)
