@@ -100,6 +100,7 @@ class MQTT:
                     cur_area = self.__io_status.areas[area_id]
                     cur_area["last_update"] = datetime.now().isoformat()
                     cur_area['temp_calibration'] = area['calibration']
+                    cur_area['heating_required'] = False
                     temp = re.search(area['cur_temp_c_regex'], msg.payload.decode())
                     cur_temp_c = float(temp.group(1)) if temp else 999
                     req_temp_c = 0
@@ -163,10 +164,12 @@ class MQTT:
             for area in self.__areas.values():
                 if not area['subscribed']:
                     if not self.__connect(): return
+                    # skip internal thermometer
                     if area['mqtt_temp_name'] != '**INTERNAL**':
                         self.__subscribe(area['topic_mqtt_temp'])
                         log_stdout('MQTT',
                                 'Area: {} - subscribe ({})'.format(area['area_name'], area['topic_mqtt_temp']), LOG_INFO)
+                    # subscribe to TRV updates (if set)
                     if 'topic_mqtt_trv' in area.keys():
                         self.__subscribe(area['topic_mqtt_trv'])
                         log_stdout('MQTT',

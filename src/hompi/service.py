@@ -426,7 +426,7 @@ def get_temperature():
 def compute_status():
     global sig_switch_timeout, io_status
     current_time = datetime.datetime.now()
-    ext_cur_temp_c = ''
+    areas_cur_temp_c = ''
     main_heating_on = slave_heating_on = trv_heating_on = False
     last_change = dateutil.parser.parse(io_status.last_change)
 
@@ -447,7 +447,8 @@ def compute_status():
 
         # SLAVE HOMPIs
         for slave_id, slave in io_status.hompi_slaves.items():
-            ext_cur_temp_c = '{}{:.2f}°, '.format(ext_cur_temp_c, slave['int_temp_c'])
+            # concatenate additional temperatures
+            areas_cur_temp_c = '{}{:.2f}°, '.format(areas_cur_temp_c, slave['int_temp_c'])
             if config.THERMOSTAT_MODE & 4:
                 slave_heating_on |= slave['heating_status'] == 'warming' or slave['heating_status'] == 'on'
 
@@ -458,13 +459,16 @@ def compute_status():
                 if ('last_update' in area and
                     (current_time - dateutil.parser.parse(area['last_update'])).total_seconds() <
                         config.TRV_DATA_EXPIRATION_SECS):
-                    ext_cur_temp_c = '{}{:.2f}°, '.format(ext_cur_temp_c, area['cur_temp_c'])
+                    # concatenate additional temperatures
+                    areas_cur_temp_c = '{}{:.2f}°, '.format(areas_cur_temp_c, area['cur_temp_c'])
                     if config.THERMOSTAT_MODE & 2:
                         if io_status.heating_status in ['cooling', 'off']:
-                            trv_heating_on |= area['req_temp_c'] - math.ceil(area['cur_temp_c']) >= config.HEATING_THRESHOLD
+                            area['heating_required'] = area['req_temp_c'] - math.ceil(area['cur_temp_c']) >= config.HEATING_THRESHOLD
+                            trv_heating_on |= area['heating_required']
                         else:
                             # *** keep on heating until exact temp is reached ***
-                            trv_heating_on |= math.ceil(area['cur_temp_c']) < area['req_temp_c']
+                            area['heating_required'] = math.ceil(area['cur_temp_c']) < area['req_temp_c']
+                            trv_heating_on |= area['heating_required']
 
     # heating status
     if main_heating_on or slave_heating_on or trv_heating_on:
@@ -508,10 +512,10 @@ def compute_status():
     io_status.update(current_time)
     changed = io_status.last_change == current_time.isoformat()
     if changed:
-        ext_cur_temp_c = 'Ext: ({}) - '.format(ext_cur_temp_c[:-2]) if ext_cur_temp_c else ''
+        areas_cur_temp_c = 'Ext: ({}) - '.format(areas_cur_temp_c[:-2]) if areas_cur_temp_c else ''
         cur_temp_c = 'Int: {:.2f}° - '.format(temp) if temp else ''
         log_stdout('HOMPI', 'Req: {:.2f}° - {}{}Thermo changed to: {}'.format(
-            io_status.req_temp_c, cur_temp_c, ext_cur_temp_c, io_status.heating_status), LOG_INFO)
+            io_status.req_temp_c, cur_temp_c, areas_cur_temp_c, io_status.heating_status), LOG_INFO)
 
     return changed
 
