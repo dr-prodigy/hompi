@@ -584,6 +584,30 @@ def test_area_validation_and_not_found(monkeypatch):
     assert client.put(f'{API_PREFIX}/_update_area/1', json={}).status_code == 400
 
 
+def test_get_list_area_returns_gm_area_rows(monkeypatch):
+    import json
+    from hompi import api as api_mod
+
+    monkeypatch.setattr(api_mod, 'API_KEY', '')
+    client = app.test_client()
+
+    rv = client.get(f'{API_PREFIX}/_get_list/area')
+    assert rv.status_code == 200
+    rows = json.loads(rv.data)
+    assert isinstance(rows, list)
+    assert len(rows) > 0
+    assert 'area_name' in rows[0]
+    assert 'mqtt_temp_name' in rows[0]
+    assert 'enabled' in rows[0]
+
+    first_id = rows[0]['id']
+    rv_one = client.get(f'{API_PREFIX}/_get_list/area/{first_id}')
+    assert rv_one.status_code == 200
+    one_rows = json.loads(rv_one.data)
+    assert len(one_rows) == 1
+    assert one_rows[0]['id'] == first_id
+
+
 
 
 

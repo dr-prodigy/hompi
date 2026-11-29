@@ -508,11 +508,13 @@ def get_list(data_list, key=None):
     if not _check_sharedkey():
         return "Forbidden", 403
 
-    list_table = ('gm_timetable' if data_list == 'timetable' else
-                  ('gm_timetable_day_type' if data_list == 'daytype' else
-                   ('gm_temp' if data_list == 'temp' else
-                    ('gm_timetable_type_data' if data_list == 'typedata' else
-                    'gm_control'))))
+    list_table = {
+        'timetable': 'gm_timetable',
+        'daytype': 'gm_timetable_day_type',
+        'temp': 'gm_temp',
+        'typedata': 'gm_timetable_type_data',
+        'area': 'gm_area',
+    }.get(data_list, 'gm_control')
 
     try:
 
