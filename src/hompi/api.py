@@ -896,6 +896,209 @@ def refresh():
     return "Ok"
 
 
+_AREA_REQUIRED_STR_FIELDS = (
+    'area_name',
+    'mqtt_temp_name',
+    'mqtt_cur_temp_c_regex',
+)
+_AREA_OPTIONAL_STR_FIELDS = (
+    'mqtt_req_temp_c_regex',
+    'mqtt_trv_name',
+    'mqtt_trv_publish_payload',
+)
+_AREA_ALL_FIELDS = (
+    'area_name',
+    'mqtt_temp_name',
+    'mqtt_cur_temp_c_regex',
+    'mqtt_req_temp_c_regex',
+    'temp_calibration',
+    'mqtt_trv_name',
+    'mqtt_trv_publish_payload',
+    'enabled',
+)
+
+
+def _json_response(payload, status=200):
+    return Response(
+        json.dumps(payload),
+        status=status,
+        mimetype='application/json',
+    )
+
+
+def _fetch_area(dbmgr, area_id):
+    cur = dbmgr.query(
+        """
+        SELECT id, area_name, mqtt_temp_name, mqtt_cur_temp_c_regex,
+               mqtt_req_temp_c_regex, temp_calibration, mqtt_trv_name,
+               mqtt_trv_publish_payload, enabled
+        FROM gm_area
+        WHERE id = ?
+        """,
+        (area_id,),
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    return dict((cur.description[i][0], val) for i, val in enumerate(row))
+
+
+def _validate_area_payload(data, partial=False):
+    if not isinstance(data, dict):
+        raise ValueError('Request body must be a JSON object')
+
+    validated = {}
+    for field in _AREA_REQUIRED_STR_FIELDS:
+        if field in data:
+            val = data[field]
+            if not isinstance(val, str) or not val.strip():
+                raise ValueError(
+                    'Field {} must be a non-empty string'.format(field)
+                )
+            validated[field] = val
+        elif not partial:
+            raise ValueError('Missing required field: {}'.format(field))
+
+    for field in _AREA_OPTIONAL_STR_FIELDS:
+        if field in data:
+            val = data[field]
+            if val is not None and not isinstance(val, str):
+                raise ValueError(
+                    'Field {} must be a string or null'.format(field)
+                )
+            validated[field] = val
+        elif not partial:
+            validated[field] = None
+
+    if 'temp_calibration' in data:
+        val = data['temp_calibration']
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise ValueError('Field temp_calibration must be an integer')
+        validated['temp_calibration'] = val
+    elif not partial:
+        validated['temp_calibration'] = 0
+
+    if 'enabled' in data:
+        val = data['enabled']
+        if isinstance(val, bool):
+            validated['enabled'] = 1 if val else 0
+        elif isinstance(val, int) and val in (0, 1):
+            validated['enabled'] = val
+        else:
+            raise ValueError('Field enabled must be 0, 1, or boolean')
+    elif not partial:
+        validated['enabled'] = 1
+
+    if partial and not validated:
+        raise ValueError('No valid fields to update')
+
+    return validated
+
+
+@api.route('/_create_area', methods=['POST', 'PUT'])
+def create_area():
+    """Create a new area in ``gm_area``."""
+    if not _check_sharedkey():
+        return "Forbidden", 403
+
+    try:
+        data = _validate_area_payload(request.get_json(), partial=False)
+        dbmgr = db.DatabaseManager()
+        cols = ', '.join(
+            '`{}`'.format(f) for f in _AREA_ALL_FIELDS
+        )
+        placeholders = ', '.join('?' for _ in _AREA_ALL_FIELDS)
+        values = [data[f] for f in _AREA_ALL_FIELDS]
+        cur = dbmgr.query(
+            'INSERT INTO `gm_area` ({}) VALUES ({})'.format(
+                cols, placeholders
+            ),
+            values,
+        )
+        created = _fetch_area(dbmgr, cur.lastrowid)
+        _signal_server()
+        return _json_response(created, status=201)
+    except exceptions.UnsupportedMediaType:
+        return "Unsupported Media Type", 415
+    except (exceptions.BadRequest, ValueError) as exc:
+        return _json_response({'error': str(exc)}, status=400)
+    except Exception:
+        print("create_area(): error")
+        print(traceback.format_exc())
+        return "Error", 500
+
+
+@api.route('/_update_area/<int:area_id>', methods=['PUT', 'POST'])
+def update_area(area_id):
+    """Update an existing area in ``gm_area``."""
+    if not _check_sharedkey():
+        return "Forbidden", 403
+
+    try:
+        dbmgr = db.DatabaseManager()
+        if _fetch_area(dbmgr, area_id) is None:
+            return _json_response({'error': 'Area not found'}, status=404)
+
+        data = _validate_area_payload(request.get_json(), partial=True)
+        fields = [f for f in _AREA_ALL_FIELDS if f in data]
+        assignments = ', '.join('`{}` = ?'.format(f) for f in fields)
+        values = [data[f] for f in fields] + [area_id]
+        dbmgr.query(
+            'UPDATE `gm_area` SET {} WHERE `id` = ?'.format(assignments),
+            values,
+        )
+        updated = _fetch_area(dbmgr, area_id)
+        _signal_server()
+        return _json_response(updated, status=200)
+    except exceptions.UnsupportedMediaType:
+        return "Unsupported Media Type", 415
+    except (exceptions.BadRequest, ValueError) as exc:
+        return _json_response({'error': str(exc)}, status=400)
+    except Exception:
+        print("update_area({}): error".format(area_id))
+        print(traceback.format_exc())
+        return "Error", 500
+
+
+@api.route('/_delete_area/<int:area_id>', methods=['DELETE', 'POST'])
+def delete_area(area_id):
+    """Delete an existing area from ``gm_area``."""
+    if not _check_sharedkey():
+        return "Forbidden", 403
+
+    try:
+        dbmgr = db.DatabaseManager()
+        if _fetch_area(dbmgr, area_id) is None:
+            return _json_response({'error': 'Area not found'}, status=404)
+
+        try:
+            dbmgr.cur.execute(
+                "UPDATE `gm_control` SET `main_area_id` = NULL"
+                " WHERE `main_area_id` = ?",
+                (area_id,),
+            )
+            dbmgr.cur.execute(
+                "DELETE FROM `gm_timetable_type_data_area`"
+                " WHERE `area_id` = ?",
+                (area_id,),
+            )
+            dbmgr.cur.execute(
+                "DELETE FROM `gm_area` WHERE `id` = ?",
+                (area_id,),
+            )
+            dbmgr.conn.commit()
+        except Exception:
+            dbmgr.conn.rollback()
+            raise
+
+        _signal_server()
+        return _json_response({'deleted': area_id}, status=200)
+    except Exception:
+        print("delete_area({}): error".format(area_id))
+        print(traceback.format_exc())
+        return "Error", 500
+
+
 app.register_blueprint(api)
 
 

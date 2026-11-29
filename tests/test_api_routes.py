@@ -449,6 +449,142 @@ def test_timetable_day_type_grouping(monkeypatch):
     assert res_data['time_slots'][0]['day_types'][weekday_id] is not None
 
 
+def test_area_routes_registered():
+    rules = {rule.rule for rule in app.url_map.iter_rules()}
+    assert '{}/_create_area'.format(API_PREFIX) in rules
+    assert '{}/_update_area/<int:area_id>'.format(API_PREFIX) in rules
+    assert '{}/_delete_area/<int:area_id>'.format(API_PREFIX) in rules
+
+
+def test_area_endpoints_auth_gate(monkeypatch):
+    import hashlib
+    from hompi import api as api_mod
+
+    digest = hashlib.md5(b'area-secret').hexdigest().upper()
+    monkeypatch.setattr(api_mod, 'API_KEY', digest)
+    client = app.test_client()
+
+    assert client.post(f'{API_PREFIX}/_create_area', json={}).status_code == 403
+    assert client.put(f'{API_PREFIX}/_update_area/1', json={}).status_code == 403
+    assert client.delete(f'{API_PREFIX}/_delete_area/1').status_code == 403
+
+
+def test_create_update_delete_area_lifecycle(monkeypatch):
+    import json
+    from hompi import api as api_mod, db
+
+    monkeypatch.setattr(api_mod, 'API_KEY', '')
+    signaled = []
+    monkeypatch.setattr(api_mod, '_signal_server', lambda: signaled.append(True))
+    client = app.test_client()
+
+    # Create with required fields only
+    rv_create = client.post(
+        f'{API_PREFIX}/_create_area',
+        json={
+            'area_name': 'Studio',
+            'mqtt_temp_name': 'studio_temp',
+            'mqtt_cur_temp_c_regex': r'{"temperature":\s*([\d.]+)}',
+        },
+    )
+    assert rv_create.status_code == 201
+    created = json.loads(rv_create.data)
+    area_id = created['id']
+    assert created['area_name'] == 'Studio'
+    assert created['mqtt_temp_name'] == 'studio_temp'
+    assert created['temp_calibration'] == 0
+    assert created['enabled'] == 1
+    assert created['mqtt_trv_name'] is None
+    assert len(signaled) == 1
+
+    # Partial update
+    rv_update = client.put(
+        f'{API_PREFIX}/_update_area/{area_id}',
+        json={
+            'area_name': 'Studio 2',
+            'temp_calibration': -2,
+            'mqtt_trv_name': 'studio_trv',
+            'enabled': False,
+        },
+    )
+    assert rv_update.status_code == 200
+    updated = json.loads(rv_update.data)
+    assert updated['id'] == area_id
+    assert updated['area_name'] == 'Studio 2'
+    assert updated['mqtt_temp_name'] == 'studio_temp'
+    assert updated['temp_calibration'] == -2
+    assert updated['mqtt_trv_name'] == 'studio_trv'
+    assert updated['enabled'] == 0
+    assert len(signaled) == 2
+
+    # Attach FK references in gm_timetable_type_data_area and gm_control
+    dbmgr = db.DatabaseManager()
+    orig_main = dbmgr.query("SELECT main_area_id FROM gm_control LIMIT 1").fetchone()[0]
+    ttd_id = dbmgr.query("SELECT id FROM gm_timetable_type_data LIMIT 1").fetchone()[0]
+    temp_id = dbmgr.query("SELECT id FROM gm_temp LIMIT 1").fetchone()[0]
+    dbmgr.query(
+        "INSERT INTO gm_timetable_type_data_area (timetable_type_data_id, area_id, temp_id) VALUES (?, ?, ?)",
+        (ttd_id, area_id, temp_id),
+    )
+    dbmgr.query("UPDATE gm_control SET main_area_id = ?", (area_id,))
+
+    try:
+        rv_delete = client.delete(f'{API_PREFIX}/_delete_area/{area_id}')
+        assert rv_delete.status_code == 200
+        assert json.loads(rv_delete.data) == {'deleted': area_id}
+        assert len(signaled) == 3
+
+        assert api_mod._fetch_area(dbmgr, area_id) is None
+        fk_rows = dbmgr.query(
+            "SELECT id FROM gm_timetable_type_data_area WHERE area_id = ?",
+            (area_id,),
+        ).fetchall()
+        assert fk_rows == []
+        new_main = dbmgr.query("SELECT main_area_id FROM gm_control LIMIT 1").fetchone()[0]
+        assert new_main is None
+    finally:
+        dbmgr.query("UPDATE gm_control SET main_area_id = ?", (orig_main,))
+
+
+def test_area_validation_and_not_found(monkeypatch):
+    from hompi import api as api_mod
+
+    monkeypatch.setattr(api_mod, 'API_KEY', '')
+    client = app.test_client()
+
+    # Missing required fields
+    assert client.post(f'{API_PREFIX}/_create_area', json={'area_name': 'X'}).status_code == 400
+    # Empty required string
+    rv_empty = client.post(
+        f'{API_PREFIX}/_create_area',
+        json={
+            'area_name': '  ',
+            'mqtt_temp_name': 't',
+            'mqtt_cur_temp_c_regex': 'r',
+        },
+    )
+    assert rv_empty.status_code == 400
+    # Invalid temp_calibration (bool or string)
+    rv_cal = client.post(
+        f'{API_PREFIX}/_create_area',
+        json={
+            'area_name': 'X',
+            'mqtt_temp_name': 't',
+            'mqtt_cur_temp_c_regex': 'r',
+            'temp_calibration': True,
+        },
+    )
+    assert rv_cal.status_code == 400
+
+    # Non-existent area on update/delete
+    assert client.put(f'{API_PREFIX}/_update_area/999999', json={'area_name': 'Y'}).status_code == 404
+    assert client.delete(f'{API_PREFIX}/_delete_area/999999').status_code == 404
+
+    # Empty update payload
+    assert client.put(f'{API_PREFIX}/_update_area/1', json={}).status_code == 400
+
+
+
 
 
 
