@@ -659,3 +659,23 @@ def test_get_list_area_returns_gm_area_rows(monkeypatch):
     one_rows = json.loads(rv_one.data)
     assert len(one_rows) == 1
     assert one_rows[0]['id'] == first_id
+
+
+def test_area_endpoints_cors_headers(monkeypatch):
+    from hompi import api as api_mod
+
+    monkeypatch.setattr(api_mod, 'API_KEY', '')
+    client = app.test_client()
+
+    for path in (
+        f'{API_PREFIX}/_get_list/area',
+        f'{API_PREFIX}/_create_area',
+        f'{API_PREFIX}/_update_area/1',
+        f'{API_PREFIX}/_delete_area/1',
+    ):
+        rv_opt = client.options(path)
+        assert rv_opt.status_code == 200
+        assert rv_opt.headers.get('Access-Control-Allow-Origin') == '*'
+        assert 'DELETE' in rv_opt.headers.get('Access-Control-Allow-Methods', '')
+        assert 'Content-Type' in rv_opt.headers.get('Access-Control-Allow-Headers', '')
+

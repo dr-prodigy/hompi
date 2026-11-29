@@ -1125,6 +1125,19 @@ def delete_area(area_id):
         return "Error", 500
 
 
+@api.after_request
+def _add_cors_headers(response):
+    """Allow cross-origin browser requests (e.g. remote DASHBOARD_API_URL)."""
+    response.headers.setdefault('Access-Control-Allow-Origin', '*')
+    response.headers.setdefault(
+        'Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS'
+    )
+    response.headers.setdefault(
+        'Access-Control-Allow-Headers', 'Content-Type'
+    )
+    return response
+
+
 app.register_blueprint(api)
 
 
