@@ -1,0 +1,710 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} | Areas{% endblock %}
+
+{% block header_title %}{{ title }}{% endblock %}
+{% block header_subtitle %}Areas{% endblock %}
+
+{% block top_nav %}
+    <a href="{{ back_url }}" class="nav-btn" id="back-link">
+        <i data-lucide="arrow-left"></i>
+        <span>Back to Dashboard</span>
+    </a>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+    .toolbar-card {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 1rem;
+    }
+
+    .toolbar-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 0.85rem;
+    }
+
+    .toolbar-icon {
+        color: var(--accent-blue);
+        width: 30px;
+        height: 30px;
+    }
+
+    .toolbar-title-wrap h2 {
+        margin: 0;
+        font-size: 1.2rem;
+        font-weight: 500;
+    }
+
+    .toolbar-hint {
+        margin: 0.2rem 0 0;
+        color: var(--text-muted);
+        font-size: 0.85rem;
+    }
+
+    .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.45rem;
+        padding: 0.55rem 1rem;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: var(--card-bg);
+        color: var(--text-main);
+        font-size: 0.85rem;
+        font-weight: 500;
+        cursor: pointer;
+        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .btn:hover {
+        background: var(--hover-bg);
+        border-color: var(--accent-blue);
+        color: var(--accent-blue);
+    }
+
+    .btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+    }
+
+    .btn svg,
+    .btn i {
+        width: 16px;
+        height: 16px;
+    }
+
+    .btn-primary {
+        background: rgba(56, 189, 248, 0.16);
+        border-color: rgba(56, 189, 248, 0.45);
+        color: var(--accent-blue);
+    }
+
+    .btn-primary:hover {
+        background: rgba(56, 189, 248, 0.28);
+        border-color: var(--accent-blue);
+        color: #fff;
+    }
+
+    .btn-danger {
+        background: rgba(248, 113, 113, 0.12);
+        border-color: rgba(248, 113, 113, 0.35);
+        color: #fca5a5;
+    }
+
+    .btn-danger:hover {
+        background: rgba(248, 113, 113, 0.25);
+        border-color: #f87171;
+        color: #fff;
+    }
+
+    .btn-sm {
+        padding: 0.4rem 0.75rem;
+        font-size: 0.8rem;
+        border-radius: 10px;
+    }
+
+    .areas-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.85rem;
+    }
+
+    .area-row {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 0.85rem 1.25rem;
+        align-items: center;
+        padding: 1rem 1.15rem;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        transition: border-color 0.2s ease, background 0.2s ease;
+    }
+
+    .area-row:hover {
+        border-color: rgba(56, 189, 248, 0.3);
+        background: rgba(255, 255, 255, 0.05);
+    }
+
+    .area-row.area-disabled {
+        opacity: 0.65;
+    }
+
+    .area-title {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+        font-size: 1.05rem;
+        font-weight: 500;
+    }
+
+    .area-title svg {
+        width: 18px;
+        height: 18px;
+        color: var(--accent-blue);
+        flex-shrink: 0;
+    }
+
+    .area-meta {
+        margin-top: 0.4rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem 1.1rem;
+        color: var(--text-muted);
+        font-size: 0.82rem;
+    }
+
+    .area-meta code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.78rem;
+        color: var(--text-main);
+        background: rgba(15, 23, 42, 0.65);
+        padding: 0.1rem 0.4rem;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .area-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+    }
+
+    .badge.disabled-badge {
+        color: #fca5a5;
+        border-color: rgba(248, 113, 113, 0.4);
+        background: rgba(248, 113, 113, 0.1);
+    }
+
+    /* Modal */
+    .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(2, 6, 23, 0.75);
+        backdrop-filter: blur(6px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+        z-index: 50;
+    }
+
+    .modal-card {
+        width: 100%;
+        max-width: 620px;
+        max-height: 90vh;
+        overflow-y: auto;
+        background: #131c31;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+    }
+
+    .modal-card.modal-sm {
+        max-width: 440px;
+    }
+
+    .modal-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 1rem;
+        margin-bottom: 1.15rem;
+    }
+
+    .modal-header h3 {
+        margin: 0;
+        font-size: 1.15rem;
+        font-weight: 500;
+        color: var(--accent-blue);
+    }
+
+    .modal-error {
+        margin-bottom: 1rem;
+        padding: 0.7rem 0.9rem;
+        border-radius: 10px;
+        border: 1px solid rgba(248, 113, 113, 0.45);
+        background: rgba(248, 113, 113, 0.14);
+        color: #fecaca;
+        font-size: 0.85rem;
+    }
+
+    .form-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.9rem 1rem;
+    }
+
+    .form-group {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+    }
+
+    .form-group.full-width {
+        grid-column: 1 / -1;
+    }
+
+    .form-group label {
+        font-size: 0.78rem;
+        text-transform: uppercase;
+        letter-spacing: 0.7px;
+        color: var(--text-muted);
+    }
+
+    .form-group label .req {
+        color: var(--accent-blue);
+    }
+
+    .form-group input[type="text"],
+    .form-group input[type="number"],
+    .form-group textarea {
+        width: 100%;
+        background: rgba(15, 23, 42, 0.85);
+        color: var(--text-main);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 0.6rem 0.8rem;
+        font-size: 0.9rem;
+        font-family: inherit;
+        outline: none;
+        transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .form-group textarea,
+    .form-group input.mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.82rem;
+    }
+
+    .form-group input:focus,
+    .form-group textarea:focus {
+        border-color: var(--accent-blue);
+        box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.22);
+    }
+
+    .checkbox-row {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        padding-top: 0.25rem;
+    }
+
+    .checkbox-row input[type="checkbox"] {
+        width: 18px;
+        height: 18px;
+        accent-color: var(--accent-blue);
+        cursor: pointer;
+    }
+
+    .checkbox-row label {
+        text-transform: none;
+        letter-spacing: normal;
+        font-size: 0.9rem;
+        color: var(--text-main);
+        cursor: pointer;
+    }
+
+    .modal-footer {
+        display: flex;
+        justify-content: flex-end;
+        gap: 0.65rem;
+        margin-top: 1.35rem;
+        padding-top: 1rem;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .confirm-text {
+        margin: 0;
+        color: var(--text-muted);
+        font-size: 0.92rem;
+        line-height: 1.5;
+    }
+
+    .confirm-text strong {
+        color: var(--text-main);
+    }
+
+    @media (max-width: 700px) {
+        .area-row {
+            grid-template-columns: 1fr;
+        }
+        .form-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="card toolbar-card">
+    <div class="toolbar-title-wrap">
+        <i data-lucide="map-pin" class="toolbar-icon"></i>
+        <div>
+            <h2>Heating Areas</h2>
+            <p class="toolbar-hint">Manage MQTT sensors, TRV targets, calibration, and active state</p>
+        </div>
+    </div>
+    <button type="button" class="btn btn-primary" id="new-area-btn">
+        <i data-lucide="plus"></i>
+        <span>New Area</span>
+    </button>
+</section>
+
+<section class="card section-card">
+    <h2>
+        <i data-lucide="list"></i>
+        <span>Configured Areas</span>
+    </h2>
+    <div id="areas-list" class="areas-list">
+        <p class="empty-hint">Loading areas…</p>
+    </div>
+</section>
+
+<!-- Create / Edit Area Modal -->
+<div id="area-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="area-modal-title">
+    <div class="card modal-card">
+        <div class="modal-header">
+            <h3 id="area-modal-title">New Area</h3>
+            <button type="button" class="btn btn-sm" id="area-modal-close" aria-label="Close">
+                <i data-lucide="x"></i>
+            </button>
+        </div>
+        <div id="area-modal-error" class="modal-error hidden"></div>
+        <form id="area-form">
+            <input type="hidden" id="field-id" value="">
+            <div class="form-grid">
+                <div class="form-group">
+                    <label for="field-area-name">Area Name <span class="req">*</span></label>
+                    <input type="text" id="field-area-name" required placeholder="e.g. Living Room">
+                </div>
+                <div class="form-group">
+                    <label for="field-mqtt-temp-name">MQTT Temp Sensor <span class="req">*</span></label>
+                    <input type="text" id="field-mqtt-temp-name" class="mono" required placeholder="e.g. temp_living">
+                </div>
+                <div class="form-group full-width">
+                    <label for="field-cur-regex">Current Temp Regex <span class="req">*</span></label>
+                    <input type="text" id="field-cur-regex" class="mono" required placeholder="e.g. &quot;temperature&quot;\s*:\s*([0-9.]+)">
+                </div>
+                <div class="form-group full-width">
+                    <label for="field-req-regex">Requested Temp Regex</label>
+                    <input type="text" id="field-req-regex" class="mono" placeholder="Optional regex for TRV setpoint">
+                </div>
+                <div class="form-group">
+                    <label for="field-mqtt-trv-name">MQTT TRV Name</label>
+                    <input type="text" id="field-mqtt-trv-name" class="mono" placeholder="Optional (leave empty for sensor-only)">
+                </div>
+                <div class="form-group">
+                    <label for="field-temp-calibration">Temp Calibration</label>
+                    <input type="number" id="field-temp-calibration" step="1" value="0">
+                </div>
+                <div class="form-group full-width">
+                    <label for="field-trv-payload">MQTT TRV Publish Payload</label>
+                    <textarea id="field-trv-payload" rows="3" placeholder="Optional JSON payload template"></textarea>
+                </div>
+                <div class="form-group full-width">
+                    <div class="checkbox-row">
+                        <input type="checkbox" id="field-enabled" checked>
+                        <label for="field-enabled">Area enabled</label>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn" id="area-modal-cancel">Cancel</button>
+                <button type="submit" class="btn btn-primary" id="area-form-submit">Save Area</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Delete Confirmation Modal -->
+<div id="delete-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+    <div class="card modal-card modal-sm">
+        <div class="modal-header">
+            <h3 id="delete-modal-title">Delete Area</h3>
+            <button type="button" class="btn btn-sm" id="delete-modal-close" aria-label="Close">
+                <i data-lucide="x"></i>
+            </button>
+        </div>
+        <div id="delete-modal-error" class="modal-error hidden"></div>
+        <p class="confirm-text">
+            Are you sure you want to delete <strong id="delete-area-name"></strong>?
+            This will also remove its timetable area overrides.
+        </p>
+        <div class="modal-footer">
+            <button type="button" class="btn" id="delete-modal-cancel">Cancel</button>
+            <button type="button" class="btn btn-danger" id="delete-confirm-btn">Delete</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const API_KEY = {{ api_key | tojson }};
+    const LIST_URL = {{ list_url | tojson }};
+    const CREATE_URL = {{ create_url | tojson }};
+    const UPDATE_URL_BASE = {{ update_url_base | tojson }};
+    const DELETE_URL_BASE = {{ delete_url_base | tojson }};
+
+    let areasCache = [];
+    let pendingDeleteId = null;
+
+    function withApiKey(url) {
+        if (!API_KEY) return url;
+        return url + (url.includes('?') ? '&' : '?') + 'api_key=' + encodeURIComponent(API_KEY);
+    }
+
+    function renderAreas(areas) {
+        const container = document.getElementById('areas-list');
+        if (!areas || areas.length === 0) {
+            container.innerHTML = '<p class="empty-hint">No areas configured yet. Click "New Area" to add one.</p>';
+            return;
+        }
+
+        container.innerHTML = areas.map(area => {
+            const isEnabled = area.enabled === 1 || area.enabled === true;
+            const hasTrv = Boolean(area.mqtt_trv_name);
+            const badges = [];
+            if (isEnabled) {
+                badges.push('<span class="badge active-badge">Enabled</span>');
+            } else {
+                badges.push('<span class="badge disabled-badge">Disabled</span>');
+            }
+            if (!hasTrv) {
+                badges.push('<span class="badge sensor">Sensor only</span>');
+            }
+
+            const trvInfo = hasTrv
+                ? '<span>TRV: <code>' + escapeHtml(area.mqtt_trv_name) + '</code></span>'
+                : '';
+
+            return (
+                '<div class="area-row' + (isEnabled ? '' : ' area-disabled') + '" data-area-id="' + area.id + '">' +
+                    '<div>' +
+                        '<div class="area-title">' +
+                            '<i data-lucide="thermometer"></i>' +
+                            '<span>' + escapeHtml(area.area_name) + '</span>' +
+                            '<span class="badges">' + badges.join('') + '</span>' +
+                        '</div>' +
+                        '<div class="area-meta">' +
+                            '<span>ID: <code>' + area.id + '</code></span>' +
+                            '<span>Sensor: <code>' + escapeHtml(area.mqtt_temp_name) + '</code></span>' +
+                            trvInfo +
+                            '<span>Calibration: <code>' + escapeHtml(String(area.temp_calibration)) + '</code></span>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="area-actions">' +
+                        '<button type="button" class="btn btn-sm edit-area-btn" data-id="' + area.id + '">' +
+                            '<i data-lucide="pencil"></i>' +
+                            '<span>Edit</span>' +
+                        '</button>' +
+                        '<button type="button" class="btn btn-sm btn-danger delete-area-btn" data-id="' + area.id + '">' +
+                            '<i data-lucide="trash-2"></i>' +
+                            '<span>Delete</span>' +
+                        '</button>' +
+                    '</div>' +
+                '</div>'
+            );
+        }).join('');
+
+        container.querySelectorAll('.edit-area-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = Number(btn.getAttribute('data-id'));
+                const area = areasCache.find(a => a.id === id);
+                if (area) openEditModal(area);
+            });
+        });
+
+        container.querySelectorAll('.delete-area-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = Number(btn.getAttribute('data-id'));
+                const area = areasCache.find(a => a.id === id);
+                if (area) openDeleteModal(area);
+            });
+        });
+
+        if (window.lucide) {
+            window.lucide.createIcons();
+        }
+    }
+
+    async function loadAreas() {
+        clearError();
+        try {
+            const resp = await fetch(withApiKey(LIST_URL));
+            if (!resp.ok) {
+                throw new Error('HTTP ' + resp.status);
+            }
+            areasCache = await resp.json();
+            renderAreas(areasCache);
+        } catch (err) {
+            showError('Failed to load areas: ' + err.message);
+        }
+    }
+
+    function setModalError(elId, msg) {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        if (msg) {
+            el.textContent = msg;
+            el.classList.remove('hidden');
+        } else {
+            el.textContent = '';
+            el.classList.add('hidden');
+        }
+    }
+
+    function openCreateModal() {
+        document.getElementById('area-modal-title').textContent = 'New Area';
+        document.getElementById('field-id').value = '';
+        document.getElementById('field-area-name').value = '';
+        document.getElementById('field-mqtt-temp-name').value = '';
+        document.getElementById('field-cur-regex').value = '';
+        document.getElementById('field-req-regex').value = '';
+        document.getElementById('field-mqtt-trv-name').value = '';
+        document.getElementById('field-temp-calibration').value = '0';
+        document.getElementById('field-trv-payload').value = '';
+        document.getElementById('field-enabled').checked = true;
+        setModalError('area-modal-error', '');
+        document.getElementById('area-modal').classList.remove('hidden');
+        document.getElementById('field-area-name').focus();
+    }
+
+    function openEditModal(area) {
+        document.getElementById('area-modal-title').textContent = 'Edit Area';
+        document.getElementById('field-id').value = String(area.id);
+        document.getElementById('field-area-name').value = area.area_name || '';
+        document.getElementById('field-mqtt-temp-name').value = area.mqtt_temp_name || '';
+        document.getElementById('field-cur-regex').value = area.mqtt_cur_temp_c_regex || '';
+        document.getElementById('field-req-regex').value = area.mqtt_req_temp_c_regex || '';
+        document.getElementById('field-mqtt-trv-name').value = area.mqtt_trv_name || '';
+        document.getElementById('field-temp-calibration').value = String(
+            area.temp_calibration !== null && area.temp_calibration !== undefined ? area.temp_calibration : 0
+        );
+        document.getElementById('field-trv-payload').value = area.mqtt_trv_publish_payload || '';
+        document.getElementById('field-enabled').checked = area.enabled === 1 || area.enabled === true;
+        setModalError('area-modal-error', '');
+        document.getElementById('area-modal').classList.remove('hidden');
+        document.getElementById('field-area-name').focus();
+    }
+
+    function closeAreaModal() {
+        document.getElementById('area-modal').classList.add('hidden');
+    }
+
+    function openDeleteModal(area) {
+        pendingDeleteId = area.id;
+        document.getElementById('delete-area-name').textContent = area.area_name;
+        setModalError('delete-modal-error', '');
+        document.getElementById('delete-modal').classList.remove('hidden');
+    }
+
+    function closeDeleteModal() {
+        pendingDeleteId = null;
+        document.getElementById('delete-modal').classList.add('hidden');
+    }
+
+    async function saveArea(event) {
+        event.preventDefault();
+        setModalError('area-modal-error', '');
+
+        const areaId = document.getElementById('field-id').value;
+        const calRaw = document.getElementById('field-temp-calibration').value.trim();
+        const calVal = calRaw === '' ? 0 : Number(calRaw);
+        if (!Number.isInteger(calVal)) {
+            setModalError('area-modal-error', 'Temp Calibration must be an integer.');
+            return;
+        }
+
+        const optStr = val => {
+            const trimmed = val.trim();
+            return trimmed === '' ? null : trimmed;
+        };
+
+        const payload = {
+            area_name: document.getElementById('field-area-name').value.trim(),
+            mqtt_temp_name: document.getElementById('field-mqtt-temp-name').value.trim(),
+            mqtt_cur_temp_c_regex: document.getElementById('field-cur-regex').value.trim(),
+            mqtt_req_temp_c_regex: optStr(document.getElementById('field-req-regex').value),
+            mqtt_trv_name: optStr(document.getElementById('field-mqtt-trv-name').value),
+            temp_calibration: calVal,
+            mqtt_trv_publish_payload: optStr(document.getElementById('field-trv-payload').value),
+            enabled: document.getElementById('field-enabled').checked ? 1 : 0,
+        };
+
+        const isEdit = Boolean(areaId);
+        const url = isEdit ? (UPDATE_URL_BASE + '/' + areaId) : CREATE_URL;
+        const method = isEdit ? 'PUT' : 'POST';
+        const submitBtn = document.getElementById('area-form-submit');
+        submitBtn.disabled = true;
+
+        try {
+            const resp = await fetch(withApiKey(url), {
+                method: method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const body = await resp.json().catch(() => ({}));
+            if (!resp.ok) {
+                throw new Error(body.error || ('HTTP ' + resp.status));
+            }
+            closeAreaModal();
+            await loadAreas();
+        } catch (err) {
+            setModalError('area-modal-error', err.message);
+        } finally {
+            submitBtn.disabled = false;
+        }
+    }
+
+    async function confirmDelete() {
+        if (pendingDeleteId === null) return;
+        setModalError('delete-modal-error', '');
+        const btn = document.getElementById('delete-confirm-btn');
+        btn.disabled = true;
+
+        try {
+            const resp = await fetch(withApiKey(DELETE_URL_BASE + '/' + pendingDeleteId), {
+                method: 'DELETE',
+            });
+            const body = await resp.json().catch(() => ({}));
+            if (!resp.ok) {
+                throw new Error(body.error || ('HTTP ' + resp.status));
+            }
+            closeDeleteModal();
+            await loadAreas();
+        } catch (err) {
+            setModalError('delete-modal-error', err.message);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        if (window.lucide) {
+            window.lucide.createIcons();
+        }
+        updateClock();
+        setInterval(updateClock, 1000);
+
+        document.getElementById('new-area-btn').addEventListener('click', openCreateModal);
+        document.getElementById('area-modal-close').addEventListener('click', closeAreaModal);
+        document.getElementById('area-modal-cancel').addEventListener('click', closeAreaModal);
+        document.getElementById('area-form').addEventListener('submit', saveArea);
+
+        document.getElementById('delete-modal-close').addEventListener('click', closeDeleteModal);
+        document.getElementById('delete-modal-cancel').addEventListener('click', closeDeleteModal);
+        document.getElementById('delete-confirm-btn').addEventListener('click', confirmDelete);
+
+        loadAreas();
+    });
+</script>
+{% endblock %}

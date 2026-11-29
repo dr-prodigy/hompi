@@ -584,6 +584,59 @@ def test_area_validation_and_not_found(monkeypatch):
     assert client.put(f'{API_PREFIX}/_update_area/1', json={}).status_code == 400
 
 
+def test_dashboard_page_has_areas_link(monkeypatch):
+    from hompi import api as api_mod
+    from hompi.config import config
+
+    monkeypatch.setattr(api_mod, 'API_KEY', '')
+    monkeypatch.setattr(config, 'DASHBOARD_API_URL', None)
+    client = app.test_client()
+    rv = client.get(f'{API_PREFIX}/dashboard')
+    assert rv.status_code == 200
+    assert f'{API_PREFIX}/areas'.encode() in rv.data
+    assert b'Areas' in rv.data
+
+
+def test_areas_page_renders_and_preserves_api_key(monkeypatch):
+    import hashlib
+    from hompi import api as api_mod
+    from hompi.config import config
+
+    secret = 'areas-ui-secret'
+    digest = hashlib.md5(secret.encode('utf-8')).hexdigest().upper()
+    monkeypatch.setattr(api_mod, 'API_KEY', digest)
+    monkeypatch.setattr(config, 'DASHBOARD_API_URL', None)
+
+    client = app.test_client()
+    rv = client.get(f'{API_PREFIX}/areas?api_key={digest}')
+    assert rv.status_code == 200
+    assert b'text/html' in rv.content_type.encode()
+    assert b'Areas' in rv.data
+    assert f'{API_PREFIX}/dashboard?api_key={digest}'.encode() in rv.data
+    assert f'{API_PREFIX}/_get_list/area'.encode() in rv.data
+    assert f'{API_PREFIX}/_create_area'.encode() in rv.data
+    assert f'{API_PREFIX}/_update_area'.encode() in rv.data
+    assert f'{API_PREFIX}/_delete_area'.encode() in rv.data
+
+
+def test_areas_page_uses_remote_dashboard_api_url_directly(monkeypatch):
+    from hompi import api as api_mod
+    from hompi.config import config
+
+    monkeypatch.setattr(api_mod, 'API_KEY', 'ABCD1234')
+    monkeypatch.setattr(
+        config, 'DASHBOARD_API_URL', 'http://192.168.1.10:5000/hompi/'
+    )
+
+    client = app.test_client()
+    rv = client.get(f'{API_PREFIX}/areas?api_key=ABCD1234')
+    assert rv.status_code == 200
+    assert b'http://192.168.1.10:5000/hompi/_get_list/area' in rv.data
+    assert b'http://192.168.1.10:5000/hompi/_create_area' in rv.data
+    assert b'http://192.168.1.10:5000/hompi/_update_area' in rv.data
+    assert b'http://192.168.1.10:5000/hompi/_delete_area' in rv.data
+
+
 def test_get_list_area_returns_gm_area_rows(monkeypatch):
     import json
     from hompi import api as api_mod
@@ -606,9 +659,3 @@ def test_get_list_area_returns_gm_area_rows(monkeypatch):
     one_rows = json.loads(rv_one.data)
     assert len(one_rows) == 1
     assert one_rows[0]['id'] == first_id
-
-
-
-
-
-

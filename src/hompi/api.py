@@ -153,6 +153,22 @@ def _fetch_dashboard_status():
     return body
 
 
+def _effective_api_key():
+    api_key_param = request.args.get('api_key', '')
+    return (
+        api_key_param
+        if (API_KEY and api_key_param.upper() == API_KEY)
+        else (API_KEY or '')
+    )
+
+
+def _with_api_key(path, effective_key):
+    return '{}{}'.format(
+        path,
+        ('?api_key=' + effective_key) if effective_key else '',
+    )
+
+
 @api.route('/', methods=['GET'])
 @api.route('/dashboard', methods=['GET'])
 def dashboard():
@@ -160,22 +176,16 @@ def dashboard():
     # API_KEY is already the MD5 hex (uppercase) of config.API_KEY — same
     # value clients must pass to ``_check_sharedkey``; do not re-hash here.
     # Browser always hits this instance; external URL is proxied server-side.
-    api_key_param = request.args.get('api_key', '')
-    effective_key = (
-        api_key_param
-        if (API_KEY and api_key_param.upper() == API_KEY)
-        else (API_KEY or '')
-    )
-    timetable_url = '{}/timetable{}'.format(
-        API_PREFIX,
-        ('?api_key=' + effective_key) if effective_key else '',
-    )
+    effective_key = _effective_api_key()
+    timetable_url = _with_api_key('{}/timetable'.format(API_PREFIX), effective_key)
+    areas_url = _with_api_key('{}/areas'.format(API_PREFIX), effective_key)
     return render_template(
         'dashboard.html',
         title=config.HOMPI_ID or 'Hompi',
         status_url='{}/_dashboard_status'.format(API_PREFIX),
         api_key=API_KEY or '',
         timetable_url=timetable_url,
+        areas_url=areas_url,
         refresh_ms=15000,
     )
 
@@ -419,22 +429,36 @@ def _build_timetable_data(timetable_id=None, dbmgr=None):
 @api.route('/timetable', methods=['GET'])
 def timetable():
     """Timetable program viewer UI."""
-    api_key_param = request.args.get('api_key', '')
-    effective_key = (
-        api_key_param
-        if (API_KEY and api_key_param.upper() == API_KEY)
-        else (API_KEY or '')
-    )
-    back_url = '{}/dashboard{}'.format(
-        API_PREFIX,
-        ('?api_key=' + effective_key) if effective_key else '',
-    )
+    effective_key = _effective_api_key()
+    back_url = _with_api_key('{}/dashboard'.format(API_PREFIX), effective_key)
     return render_template(
         'timetable.html',
         title=config.HOMPI_ID or 'Hompi',
         api_key=API_KEY or '',
         back_url=back_url,
         data_url='{}/_timetable_data'.format(API_PREFIX),
+    )
+
+
+@api.route('/areas', methods=['GET'])
+def areas():
+    """Areas management UI (CRUD for ``gm_area``)."""
+    effective_key = _effective_api_key()
+    back_url = _with_api_key('{}/dashboard'.format(API_PREFIX), effective_key)
+    api_base = (
+        config.DASHBOARD_API_URL.rstrip('/')
+        if config.DASHBOARD_API_URL
+        else API_PREFIX
+    )
+    return render_template(
+        'areas.html',
+        title=config.HOMPI_ID or 'Hompi',
+        api_key=API_KEY or '',
+        back_url=back_url,
+        list_url='{}/_get_list/area'.format(api_base),
+        create_url='{}/_create_area'.format(api_base),
+        update_url_base='{}/_update_area'.format(api_base),
+        delete_url_base='{}/_delete_area'.format(api_base),
     )
 
 
