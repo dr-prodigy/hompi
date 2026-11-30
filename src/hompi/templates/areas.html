@@ -184,6 +184,12 @@
         background: rgba(248, 113, 113, 0.1);
     }
 
+    .badge.readonly-badge {
+        color: var(--accent-blue);
+        border-color: rgba(56, 189, 248, 0.45);
+        background: rgba(56, 189, 248, 0.12);
+    }
+
     /* Modal */
     .modal-backdrop {
         position: fixed;
@@ -265,6 +271,7 @@
 
     .form-group input[type="text"],
     .form-group input[type="number"],
+    .form-group select,
     .form-group textarea {
         width: 100%;
         background: rgba(15, 23, 42, 0.85);
@@ -285,6 +292,7 @@
     }
 
     .form-group input:focus,
+    .form-group select:focus,
     .form-group textarea:focus {
         border-color: var(--accent-blue);
         box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.22);
@@ -410,10 +418,12 @@
                     <textarea id="field-trv-payload" rows="3" placeholder="Optional JSON payload template"></textarea>
                 </div>
                 <div class="form-group full-width">
-                    <div class="checkbox-row">
-                        <input type="checkbox" id="field-enabled" checked>
-                        <label for="field-enabled">Area enabled</label>
-                    </div>
+                    <label for="field-enabled">Area Mode</label>
+                    <select id="field-enabled">
+                        <option value="0">0 — Disabled</option>
+                        <option value="1">1 — Read-only area</option>
+                        <option value="2">2 — Controlled area</option>
+                    </select>
                 </div>
             </div>
             <div class="modal-footer">
@@ -470,11 +480,16 @@
         }
 
         container.innerHTML = areas.map(area => {
-            const isEnabled = area.enabled === 1 || area.enabled === true;
+            const enabledVal = typeof area.enabled === 'boolean'
+                ? (area.enabled ? 1 : 0)
+                : Number(area.enabled ?? 1);
+            const isDisabled = enabledVal === 0;
             const hasTrv = Boolean(area.mqtt_trv_name);
             const badges = [];
-            if (isEnabled) {
-                badges.push('<span class="badge active-badge">Enabled</span>');
+            if (enabledVal === 2) {
+                badges.push('<span class="badge active-badge">Controlled</span>');
+            } else if (enabledVal === 1) {
+                badges.push('<span class="badge readonly-badge">Read-only</span>');
             } else {
                 badges.push('<span class="badge disabled-badge">Disabled</span>');
             }
@@ -487,7 +502,7 @@
                 : '';
 
             return (
-                '<div class="area-row' + (isEnabled ? '' : ' area-disabled') + '" data-area-id="' + area.id + '">' +
+                '<div class="area-row' + (isDisabled ? ' area-disabled' : '') + '" data-area-id="' + area.id + '">' +
                     '<div>' +
                         '<div class="area-title">' +
                             '<i data-lucide="thermometer"></i>' +
@@ -572,7 +587,7 @@
         document.getElementById('field-mqtt-trv-name').value = '';
         document.getElementById('field-temp-calibration').value = '0';
         document.getElementById('field-trv-payload').value = '';
-        document.getElementById('field-enabled').checked = true;
+        document.getElementById('field-enabled').value = '1';
         setModalError('area-modal-error', '');
         document.getElementById('area-modal').classList.remove('hidden');
         document.getElementById('field-area-name').focus();
@@ -590,7 +605,12 @@
             area.temp_calibration !== null && area.temp_calibration !== undefined ? area.temp_calibration : 0
         );
         document.getElementById('field-trv-payload').value = area.mqtt_trv_publish_payload || '';
-        document.getElementById('field-enabled').checked = area.enabled === 1 || area.enabled === true;
+        const enabledVal = typeof area.enabled === 'boolean'
+            ? (area.enabled ? 1 : 0)
+            : Number(area.enabled ?? 1);
+        document.getElementById('field-enabled').value = String(
+            [0, 1, 2].includes(enabledVal) ? enabledVal : 1
+        );
         setModalError('area-modal-error', '');
         document.getElementById('area-modal').classList.remove('hidden');
         document.getElementById('field-area-name').focus();
@@ -637,7 +657,7 @@
             mqtt_trv_name: optStr(document.getElementById('field-mqtt-trv-name').value),
             temp_calibration: calVal,
             mqtt_trv_publish_payload: optStr(document.getElementById('field-trv-payload').value),
-            enabled: document.getElementById('field-enabled').checked ? 1 : 0,
+            enabled: Number(document.getElementById('field-enabled').value),
         };
 
         const isEdit = Boolean(areaId);
@@ -703,6 +723,20 @@
         document.getElementById('delete-modal-close').addEventListener('click', closeDeleteModal);
         document.getElementById('delete-modal-cancel').addEventListener('click', closeDeleteModal);
         document.getElementById('delete-confirm-btn').addEventListener('click', confirmDelete);
+
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') {
+                const areaModal = document.getElementById('area-modal');
+                if (areaModal && !areaModal.classList.contains('hidden')) {
+                    closeAreaModal();
+                    return;
+                }
+                const deleteModal = document.getElementById('delete-modal');
+                if (deleteModal && !deleteModal.classList.contains('hidden')) {
+                    closeDeleteModal();
+                }
+            }
+        });
 
         loadAreas();
     });

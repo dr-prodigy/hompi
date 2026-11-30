@@ -285,7 +285,7 @@ def _build_timetable_data(timetable_id=None, dbmgr=None):
                             JOIN gm_temp t ON ttda.temp_id = t.id
                             WHERE ttda.timetable_type_data_id = ?
                               AND ttda.area_id IS NOT NULL
-                              AND (a.enabled IS NULL OR a.enabled = 1)
+                              AND (a.enabled IS NULL OR a.enabled >= 1)
                             ORDER BY a.id
                             """,
                             (s['id'],),
@@ -1008,10 +1008,10 @@ def _validate_area_payload(data, partial=False):
         val = data['enabled']
         if isinstance(val, bool):
             validated['enabled'] = 1 if val else 0
-        elif isinstance(val, int) and val in (0, 1):
+        elif isinstance(val, int) and val in (0, 1, 2):
             validated['enabled'] = val
         else:
-            raise ValueError('Field enabled must be 0, 1, or boolean')
+            raise ValueError('Field enabled must be 0, 1, 2, or boolean')
     elif not partial:
         validated['enabled'] = 1
 

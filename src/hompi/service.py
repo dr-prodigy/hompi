@@ -633,20 +633,24 @@ def refresh_program(time_):
         ))
 
     # get MQTT areas (NULL area_id => all areas)
+    # 30/11/2026 - new enabled flag
+    # 0 = disabled
+    # 1 = read-only area
+    # 2 = controlled area
     if config.MODULE_TRV:
         min_req_temp_c = max_req_temp_c = io_status.req_temp_c
         rows = dbmgr.query(
             """SELECT DISTINCT area.id, area.area_name,
                     area.mqtt_temp_name, area.mqtt_cur_temp_c_regex, area.mqtt_req_temp_c_regex,
                     area.temp_calibration, area.mqtt_trv_name, area.mqtt_trv_publish_payload,
-                    temp.temp_c
+                    temp.temp_c, area.enabled
                 FROM gm_timetable_type_data_area AS tdata_area
                 INNER JOIN gm_area AS area
                     ON (area.id = tdata_area.area_id OR tdata_area.area_id IS NULL)
                 INNER JOIN gm_temp AS temp
                     ON temp.id = tdata_area.temp_id
                 WHERE timetable_type_data_id = {:d}
-                AND area.enabled = 1
+                AND area.enabled >= 1
                 ORDER BY area.id""".format(tdtypedata_id)
         ).fetchall()
 
@@ -662,9 +666,14 @@ def refresh_program(time_):
             area["mqtt_temp_name"] = row[2]
             area["mqtt_trv_name"] = row[6]
             # if program changed, (re)initialize req. temp and calibration from DB
+
             # ignore area if no TRV name or no requested temperature regex available
-            # (= no TRV, temp sensor only)
-            req_temp_c = float(row[8]) if row[4] and row[6] else 0
+            # (= no TRV => temp sensor only)
+            # req_temp_c = float(row[8]) if row[4] and row[6] else 0
+
+            # 30/11/2026 - new enabled flag. set requested temp only on controlled areas
+            # (see status table above)
+            req_temp_c = float(row[8]) if row[9] > 1 else 0
             temp_calibration = float(row[5])
             if is_program_changed:
                 # program change: back to non-manual

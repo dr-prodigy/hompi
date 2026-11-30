@@ -679,3 +679,54 @@ def test_area_endpoints_cors_headers(monkeypatch):
         assert 'DELETE' in rv_opt.headers.get('Access-Control-Allow-Methods', '')
         assert 'Content-Type' in rv_opt.headers.get('Access-Control-Allow-Headers', '')
 
+
+def test_area_enabled_three_states_and_escape_handler(monkeypatch):
+    import json
+    from hompi import api as api_mod
+    from hompi.config import config
+
+    monkeypatch.setattr(api_mod, 'API_KEY', '')
+    monkeypatch.setattr(config, 'DASHBOARD_API_URL', None)
+    monkeypatch.setattr(api_mod, '_signal_server', lambda: None)
+    client = app.test_client()
+
+    # UI renders 3 enabled modes and Escape handler
+    rv_page = client.get(f'{API_PREFIX}/areas')
+    assert rv_page.status_code == 200
+    assert b'0 \xe2\x80\x94 Disabled' in rv_page.data
+    assert b'1 \xe2\x80\x94 Read-only area' in rv_page.data
+    assert b'2 \xe2\x80\x94 Controlled area' in rv_page.data
+    assert b"event.key === 'Escape'" in rv_page.data
+
+    # API accepts enabled=2 (controlled area) and rejects enabled=3
+    rv_create = client.post(
+        f'{API_PREFIX}/_create_area',
+        json={
+            'area_name': 'CtrlArea',
+            'mqtt_temp_name': 'ctrl_temp',
+            'mqtt_cur_temp_c_regex': 'r',
+            'enabled': 2,
+        },
+    )
+    assert rv_create.status_code == 201
+    created = json.loads(rv_create.data)
+    assert created['enabled'] == 2
+    area_id = created['id']
+
+    try:
+        rv_bad = client.put(
+            f'{API_PREFIX}/_update_area/{area_id}',
+            json={'enabled': 3},
+        )
+        assert rv_bad.status_code == 400
+
+        rv_ro = client.put(
+            f'{API_PREFIX}/_update_area/{area_id}',
+            json={'enabled': 1},
+        )
+        assert rv_ro.status_code == 200
+        assert json.loads(rv_ro.data)['enabled'] == 1
+    finally:
+        client.delete(f'{API_PREFIX}/_delete_area/{area_id}')
+
+

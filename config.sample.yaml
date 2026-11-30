@@ -49,10 +49,10 @@ MQTT_PORT: 1883
 MQTT_BASE_TOPIC: zigbee2mqtt
 # Listen to MQTT updates but do not publish setpoints to TRVs
 MQTT_READONLY: false
-TRV_DATA_EXPIRATION_SECS: 3600  # 1 hour
+TRV_DATA_EXPIRATION_SECS: 1800  # 30 mins
 TRV_KEEPALIVE: true
 # Thermostat modes (bitmask OR): NONE=0, Main=1, Areas=2, External servers=4
-# Example Main|TRV => 3
+# Example Main|Areas => 3
 THERMOSTAT_MODE: 3
 
 # --- LCD (NONE=0, GPIO_CharLCD=1, I2C=2) ---
