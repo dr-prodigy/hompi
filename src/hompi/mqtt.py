@@ -103,14 +103,13 @@ class MQTT:
                     cur_area['heating_required'] = False
                     temp = re.search(area['cur_temp_c_regex'], msg.payload.decode())
                     cur_temp_c = float(temp.group(1)) if temp else 999
-                    req_temp_c = 0
-                    # consider main MQTT device current temperature only
+                    req_temp_c = None
                     if area['topic_mqtt_temp'] == msg.topic:
+                        # Temp sensor MQTT message
                         cur_area['cur_temp_c'] = cur_temp_c
-
-                    if area['req_temp_c_regex']:
+                    elif area['req_temp_c_regex']:
+                        # TRV MQTT message: gather manual-set temperatures
                         temp = re.search(area['req_temp_c_regex'], msg.payload.decode())
-                        # truncate requested temp
                         if temp:
                             req_temp_c = int(temp.group(1))
                             if int(cur_area['req_temp_c']) != req_temp_c:
