@@ -44,6 +44,7 @@ HOMPI_HEATING_WARMING_ICON = "mdi:radiator-disabled"
 HOMPI_HEATING_ON_ICON = "mdi:fire"
 HOMPI_HEATING_COOLING_ICON = "mdi:radiator"
 HOMPI_TEMP_ICON = "mdi:thermometer"
+HOMPI_TEMP_AREA_OK = "mdi:thermometer-check"
 HOMPI_TEMP_ALERT_ICON = "mdi:thermometer-alert"
 HOMPI_UPDATE_ICON = "mdi:update"
 HOMPI_APHORISM_ICON = "mdi:comment-quote"
@@ -173,9 +174,10 @@ def publish_status(io_status, io_system, ambient):
                 last_update = dateutil.parser.parse(area["last_update"])
                 updated = (now - last_update).total_seconds() < config.TRV_DATA_EXPIRATION_SECS \
                             and last_update > dateutil.parser.parse(io_status.last_program_change)
+                heating_required = area["heating_required"] if "heating_required" in area.keys else False
                 if old_entity.get(entity_name) != updated:
                     old_entity[entity_name] = updated
-                    icon = HOMPI_TEMP_ALERT_ICON if not updated else HOMPI_TEMP_ICON
+                    icon = HOMPI_TEMP_ALERT_ICON if not updated else HOMPI_TEMP_ICON if not heating_required else HOMPI_TEMP_AREA_OK
                     update_change = True
 
             for prop in [
