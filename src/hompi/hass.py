@@ -177,7 +177,7 @@ def publish_status(io_status, io_system, ambient):
                 heating_required = area["heating_required"] if "heating_required" in area.keys() else False
                 if old_entity.get(entity_name) != updated:
                     old_entity[entity_name] = updated
-                    icon = HOMPI_TEMP_ALERT_ICON if not updated else HOMPI_TEMP_ICON if not heating_required else HOMPI_TEMP_AREA_OK
+                    icon = HOMPI_TEMP_ALERT_ICON if not updated else HOMPI_TEMP_ICON if heating_required else HOMPI_TEMP_AREA_OK
                     update_change = True
 
             for prop in [
