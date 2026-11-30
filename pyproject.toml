@@ -44,6 +44,7 @@ dependencies = [
     "pillow==12.3.0",
     "PyMeeus==0.5.12",
     "python-dateutil==2.9.0.post0",
+    "pytest==9.2.0",
     "pytz==2026.2",
     "PyYAML==6.0.3",
     "requests==2.34.2",
