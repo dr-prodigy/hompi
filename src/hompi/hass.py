@@ -174,7 +174,7 @@ def publish_status(io_status, io_system, ambient):
                 last_update = dateutil.parser.parse(area["last_update"])
                 updated = (now - last_update).total_seconds() < config.TRV_DATA_EXPIRATION_SECS \
                             and last_update > dateutil.parser.parse(io_status.last_program_change)
-                heating_required = area["heating_required"] if "heating_required" in area.keys else False
+                heating_required = area["heating_required"] if "heating_required" in area.keys() else False
                 if old_entity.get(entity_name) != updated:
                     old_entity[entity_name] = updated
                     icon = HOMPI_TEMP_ALERT_ICON if not updated else HOMPI_TEMP_ICON if not heating_required else HOMPI_TEMP_AREA_OK
