@@ -427,7 +427,7 @@ def compute_status():
     global sig_switch_timeout, io_status
     current_time = datetime.datetime.now()
     areas_cur_temp_c = ''
-    main_heating_on = slave_heating_on = trv_heating_on = False
+    status_changed = main_heating_on = slave_heating_on = area_heating_on = False
     last_change = dateutil.parser.parse(io_status.last_change)
 
     # WHEN OFF, SKIP EVERYTHING
@@ -435,7 +435,6 @@ def compute_status():
         # MAIN THERMOSTAT
         if config.MODULE_TEMP:
             if io_status.int_temp_c:
-                # print(current_time - last_change).total_seconds()
                 if config.THERMOSTAT_MODE & 1:
                     if io_status.heating_status in ['cooling', 'off']:
                         main_heating_on = io_status.req_temp_c - io_status.int_temp_c >= config.HEATING_THRESHOLD
@@ -455,23 +454,26 @@ def compute_status():
         # TRVs
         if config.MODULE_TRV:
             for area in io_status.areas.values():
-                # ignore expired TRV data
+                # ignore stale area data
                 if ('last_update' in area and
                     (current_time - dateutil.parser.parse(area['last_update'])).total_seconds() <
                         config.TRV_DATA_EXPIRATION_SECS):
                     # concatenate additional temperatures
                     areas_cur_temp_c = '{}{:.2f}°, '.format(areas_cur_temp_c, area['cur_temp_c'])
                     if config.THERMOSTAT_MODE & 2:
+                        _previous = area['heating_required']
                         if io_status.heating_status in ['cooling', 'off']:
                             area['heating_required'] = area['req_temp_c'] - math.ceil(area['cur_temp_c']) >= config.HEATING_THRESHOLD
-                            trv_heating_on |= area['heating_required']
                         else:
                             # *** keep on heating until exact temp is reached ***
                             area['heating_required'] = math.ceil(area['cur_temp_c']) < area['req_temp_c']
-                            trv_heating_on |= area['heating_required']
+                        area_heating_on |= area['heating_required']
+                        # keep track of any changed area
+                        if _previous != area['heating_required']:
+                            io_status.last_change = current_time.isoformat()
 
     # heating status
-    if main_heating_on or slave_heating_on or trv_heating_on:
+    if main_heating_on or slave_heating_on or area_heating_on:
         if io_status.heating_status in ['off', 'cooling']:
             # log_data('heating ON')
             io_status.last_change = current_time.isoformat()
@@ -510,14 +512,14 @@ def compute_status():
             sensor.set_switch(config.BUTTONS[sw][0], False)
 
     io_status.update(current_time)
-    changed = io_status.last_change == current_time.isoformat()
-    if changed:
+    status_changed = io_status.last_change == current_time.isoformat()
+    if status_changed:
         areas_cur_temp_c = 'Ext: ({}) - '.format(areas_cur_temp_c[:-2]) if areas_cur_temp_c else ''
         cur_temp_c = 'Int: {:.2f}° - '.format(temp) if temp else ''
         log_stdout('HOMPI', 'Req: {:.2f}° - {}{}Thermo changed to: {}'.format(
             io_status.req_temp_c, cur_temp_c, areas_cur_temp_c, io_status.heating_status), LOG_INFO)
 
-    return changed
+    return status_changed
 
 
 def sighup_handler(signal, frame):
