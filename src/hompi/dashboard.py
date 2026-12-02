@@ -576,8 +576,8 @@ class Dashboard:
         self._message_timeout = datetime.datetime.now() + datetime.timedelta(seconds=3)
 
     def echo_display(self, lines):
-        # move cursor home
-        sys.stdout.write("\x1b[H")
+        # save cursor pos and move cursor home
+        sys.stdout.write("\x1b7\x1b[H")
         if CURRENT_CHARSET == CHARSET_SYMBOL:
             replace_chars = ['*', '+', '=', 'A', 'M', '?', '?', '?', '>', '°',
                              '?', '.']
