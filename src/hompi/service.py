@@ -17,18 +17,14 @@
 # You should have received a copy of the GNU General Public License
 # along with hompi.  If not, see <http://www.gnu.org/licenses/>.
 
-import json
 import sys
 import signal
 import time
 import datetime
-import dateutil.parser
 import math
 import traceback
 import os
 import holidays
-
-import random
 
 from .config import config
 from tendo import singleton
@@ -43,8 +39,10 @@ from . import paths
 from . import pidfile
 from . import resources
 from . import sensors
+from .commands import CommandProcessor
 from .notifier import Notifier
 from .scheduler import TaskScheduler, default_min_tasks, default_sec_tasks
+from .thermostat import TemperatureSampler, ThermostatController
 from .utils import log_stdout, log_stderr, LOG_GPIO, LOG_DEBUG, LOG_INFO, LOG_WARN, LOG_ERROR
 
 io_status = io_data.Status()
@@ -54,20 +52,13 @@ lcd = dashboard.Dashboard()
 ambient_ctrl = ambient_mod.Ambient()
 mqtt_client = mqtt_mod.MQTT(io_status)
 notifier = Notifier(lcd, io_status)
+temp_sampler = TemperatureSampler()
+thermostat = ThermostatController()
 
-TEST_DELTA_EXT_INT_FACTOR = .001
-TEST_DELTA_THERMO_ON_TEMP_C = .03
 current_status = ''
 sig_command = False
 is_status_changed = True
 is_program_changed = False
-
-sig_switch_timeout = [datetime.datetime.now()]*len(config.BUTTONS)
-
-temp = temp_avg_accu = temp_avg_sum = 0.0
-temp_avg_counter = 0
-log_temp_avg_accu = log_temp_avg_sum = 0.0
-log_temp_avg_counter = 0
 
 try:
     if config.HOLIDAYS_COUNTRY:
@@ -88,8 +79,6 @@ sighup_refresh = True
 
 def run_loop():
     global sig_command, sighup_refresh, is_status_changed, is_program_changed, lcd
-    global temp, temp_avg_accu, temp_avg_counter, temp_avg_sum
-    global log_temp_avg_accu, log_temp_avg_counter, log_temp_avg_sum
 
     last_update_min = -1
 
@@ -145,9 +134,7 @@ def run_loop():
                     ambient_ctrl.ambient_redo()
                     io_status.set_ambient(ambient_ctrl)
                 # temp sensor failure: reset temp sampling
-                if config.MODULE_TEMP and temp_avg_sum == 0:
-                    temp_avg_accu = temp_avg_counter = 0.0
-                    io_status.int_temp_c = 0.0
+                temp_sampler.reset_if_empty(io_status)
 
             # get temperature
             if config.MODULE_TEMP and scheduler.is_due('get_temp', secs_elapsed):
@@ -155,15 +142,7 @@ def run_loop():
 
             # update temperature
             if scheduler.is_due('update_temp', secs_elapsed):
-                # save new temperature (if valid)
-                if config.MODULE_TEMP and temp_avg_sum != 0:
-                    io_status.int_temp_c = round(temp_avg_accu / temp_avg_sum, 2)
-                elif config.MODULE_TRV and io_status.main_area_id and io_status.main_area_id in io_status.areas.keys() and \
-                    io_status.areas[io_status.main_area_id]['cur_temp_c'] != 999:
-                    # update temperature using main area
-                    io_status.int_temp_c = io_status.areas[io_status.main_area_id]['cur_temp_c']
-                # reset temp sampling
-                temp_avg_accu = temp_avg_counter = temp_avg_sum = 0
+                temp_sampler.flush_to_status(io_status)
             # *** OPERATIONS NOT DONE ON REFRESH *** - END
 
             # update I/O (ack occurring here gets ambient control)
@@ -195,14 +174,7 @@ def run_loop():
                 scheduler.reschedule_from('update_io', secs_elapsed)
 
             # log data (check task_at_mins)
-            if (scheduler.is_min_due('log', datetime.datetime.now().minute) or sighup_refresh) and log_temp_avg_sum > 0:
-                if config.MODULE_TEMP:
-                    io_status.int_temp_c = round(log_temp_avg_accu / log_temp_avg_sum, 2)
-                    if config.MODULE_TRV:
-                        for area in io_status.areas.values():
-                            if area['mqtt_temp_name'] == '**INTERNAL**':
-                                area['cur_temp_c'] = round(io_status.int_temp_c, 1)
-                    log_temp_avg_accu = log_temp_avg_counter = log_temp_avg_sum = 0
+            if (scheduler.is_min_due('log', datetime.datetime.now().minute) or sighup_refresh) and temp_sampler.flush_for_log(io_status):
                 log_data('refreshing' if sighup_refresh else '.')
 
             # update LCD message (NOT ON REFRESH)
@@ -281,8 +253,6 @@ def run_loop():
 
 # initialize DB, I/O, signal handlers, tasks, message
 def init():
-    global temp, sig_switch_timeout
-
     # migrate DB
     db.migrate()
 
@@ -302,7 +272,7 @@ def init():
         dbmgr = db.DatabaseManager()
         row = dbmgr.query("SELECT temp_c FROM gm_temp WHERE id = 1").fetchone()
         if row:
-            temp = row[0] - config.HEATING_THRESHOLD + .05
+            temp_sampler.temp = row[0] - config.HEATING_THRESHOLD + .05
 
     # reset scheduled tasks
     scheduler.reset()
@@ -354,135 +324,16 @@ def aphorism():
 
 
 def get_temperature():
-    global temp
-    global temp_avg_accu, temp_avg_counter, temp_avg_sum
-    global log_temp_avg_accu, log_temp_avg_counter, log_temp_avg_sum
-    # get temperature (moving average)
-    # temperature is sampled n times ('get_temp'): each read is accumulated
-    # in temp_avg_accu, with progressive weights (temp * n),
-    # so more recent reads have priority.
-    # At 'update_io' average temp is logged.
-    if config.TEST_MODE > 0:
-        temp += -10 * TEST_DELTA_EXT_INT_FACTOR
-        if io_status.heating_status == 'on' or \
-                io_status.heating_status == 'warming':
-            temp += TEST_DELTA_THERMO_ON_TEMP_C
-            # sensors delay test
-            time.sleep(random.uniform(.0, .2))
-    else:
-        temp = sensor.read_temp()
-    # skip wrong reads (null or > 50°C)
-    if not temp or temp > 50.0:
-        log_stderr('Temp sensor error: received {}'.format(temp))
-    else:
-        # accumulate temperature read
-        temp_avg_counter += 1 + (.5 / scheduler.every_secs['update_io'] /
-                                 scheduler.every_secs['get_temp'])
-        temp_avg_sum += temp_avg_counter
-        temp_avg_accu += temp * temp_avg_counter
-        log_temp_avg_counter = 1
-        log_temp_avg_sum += log_temp_avg_counter
-        log_temp_avg_accu += temp * log_temp_avg_counter
-        log_stdout('HOMPI', 'Get temp: {:.2f}° - Thermo: {}'.format(temp, io_status.heating_status))
+    temp_sampler.sample(
+        sensor,
+        io_status,
+        scheduler.every_secs['update_io'],
+        scheduler.every_secs['get_temp'],
+    )
 
 
 def compute_status():
-    global sig_switch_timeout, io_status
-    current_time = datetime.datetime.now()
-    areas_cur_temp_c = ''
-    status_changed = main_heating_on = slave_heating_on = area_heating_on = False
-    last_change = dateutil.parser.parse(io_status.last_change)
-
-    # WHEN OFF, SKIP EVERYTHING
-    if io_status.short_mode_desc != 'O':
-        # MAIN THERMOSTAT
-        if config.MODULE_TEMP:
-            if io_status.int_temp_c:
-                if config.THERMOSTAT_MODE & 1:
-                    if io_status.heating_status in ['cooling', 'off']:
-                        main_heating_on = io_status.req_temp_c - io_status.int_temp_c >= config.HEATING_THRESHOLD
-                    else:
-                        # *** stop heating on exact temp ***
-                        main_heating_on = io_status.int_temp_c <= io_status.req_temp_c
-            else:
-                io_status.int_temp_c = 0
-
-        # SLAVE HOMPIs
-        for slave_id, slave in io_status.hompi_slaves.items():
-            # concatenate additional temperatures
-            areas_cur_temp_c = '{}{:.2f}°, '.format(areas_cur_temp_c, slave['int_temp_c'])
-            if config.THERMOSTAT_MODE & 4:
-                slave_heating_on |= slave['heating_status'] == 'warming' or slave['heating_status'] == 'on'
-
-        # TRVs
-        if config.MODULE_TRV:
-            for area in io_status.areas.values():
-                # ignore stale area data
-                if ('last_update' in area and
-                    (current_time - dateutil.parser.parse(area['last_update'])).total_seconds() <
-                        config.TRV_DATA_EXPIRATION_SECS):
-                    # concatenate additional temperatures
-                    areas_cur_temp_c = '{}{:.2f}°, '.format(areas_cur_temp_c, area['cur_temp_c'])
-                    if config.THERMOSTAT_MODE & 2:
-                        _previous = area['heating_required']
-                        if io_status.heating_status in ['cooling', 'off']:
-                            area['heating_required'] = area['req_temp_c'] - math.ceil(area['cur_temp_c']) >= config.HEATING_THRESHOLD
-                        else:
-                            # *** keep on heating until exact temp is reached ***
-                            area['heating_required'] = math.ceil(area['cur_temp_c']) < area['req_temp_c']
-                        area_heating_on |= area['heating_required']
-                        # keep track of any changed area
-                        if _previous != area['heating_required']:
-                            io_status.last_change = current_time.isoformat()
-
-    # heating status
-    if main_heating_on or slave_heating_on or area_heating_on:
-        if io_status.heating_status in ['off', 'cooling']:
-            # log_data('heating ON')
-            io_status.last_change = current_time.isoformat()
-            io_status.heating_status = 'warming'
-            if config.TEST_MODE == 0:
-                sensor.set_heating(True)
-        elif io_status.heating_status == 'warming' and \
-            (current_time - last_change).total_seconds() / 60.0 > config.THERMO_CHANGE_MINS:
-            io_status.last_change = current_time.isoformat()
-            io_status.heating_status = 'on'
-    else:
-        if io_status.heating_status in ['on', 'warming']:
-            # log_data('heating OFF')
-            io_status.last_change = current_time.isoformat()
-            io_status.heating_status = 'cooling'
-            if config.TEST_MODE == 0:
-                sensor.set_heating(False)
-        elif io_status.heating_status == 'cooling' and \
-            (current_time - last_change).total_seconds() / 60.0 > config.THERMO_CHANGE_MINS:
-            io_status.last_change = current_time.isoformat()
-            io_status.heating_status = 'off'
-
-    # switch management
-    for sw in range(len(config.BUTTONS)):
-        if io_status.sw_sig[sw]:
-            io_status.sw_sig[sw] = False
-            io_status.sw_status[sw] = True
-            sig_switch_timeout[sw] = current_time + datetime.timedelta(
-                seconds=config.BUTTON_DURATION_SECS)
-            io_status.last_change = current_time.isoformat()
-            sensor.set_switch(config.BUTTONS[sw][0], True)
-
-        if io_status.sw_status[sw] and current_time >= sig_switch_timeout[sw]:
-            io_status.sw_status[sw] = False
-            io_status.last_change = current_time.isoformat()
-            sensor.set_switch(config.BUTTONS[sw][0], False)
-
-    io_status.update(current_time)
-    status_changed = io_status.last_change == current_time.isoformat()
-    if status_changed:
-        areas_cur_temp_c = 'Ext: ({}) - '.format(areas_cur_temp_c[:-2]) if areas_cur_temp_c else ''
-        cur_temp_c = 'Int: {:.2f}° - '.format(temp) if temp else ''
-        log_stdout('HOMPI', 'Req: {:.2f}° - {}{}Thermo changed to: {}'.format(
-            io_status.req_temp_c, cur_temp_c, areas_cur_temp_c, io_status.heating_status), LOG_INFO)
-
-    return status_changed
+    return thermostat.compute_status(io_status, sensor, last_temp=temp_sampler.temp)
 
 
 def sighup_handler(signal, frame):
@@ -695,10 +546,7 @@ def refresh_program(time_):
 
 
 def trv_keepalive():
-    global io_status
-    log_stdout('HOMPI', 'TRV keepalive')
-    for area in io_status.areas.values():
-       area["published"] = False
+    thermostat.trv_keepalive(io_status)
 
 
 def update_lcd_content(change=False):
@@ -731,169 +579,16 @@ def update_output():
         update_lcd_content(change=False)
 
 
+command_processor = CommandProcessor(
+    io_status, lcd, ambient_ctrl, notifier, lambda event: log_data(event)
+)
+
+
 def process_input():
     global sig_command, is_status_changed
-    # OLD FORMAT:
-    # TT=[timetable_id]    ### set current timetable
-    # TEMP=[temp_id],[temp_c] ### set temperature
-    # PROG_T=[timetable_id],[ [daytype_id],[daytype_id],[daytype_id],
-    #        [daytype_id],[daytype_id],[daytype_id],[daytype_id] ]
-    # NEW FORMAT:
-    # { "command": "TT", "value": [temp_c] }
-    # { "command": "TEMP", "arg": [temp_id], "value": [temp_c] }
-    # { "command": "PROG_T", "arg": [timetable_id], "value": "......" }
-
-    dbmgr = db.DatabaseManager()
-    rows = dbmgr.query(
-        """SELECT id, last_update, data FROM gm_input
-        ORDER BY last_update""").fetchall()
-    show_ack = False
-    for row in rows:
-        data = row[2]
-        dbmgr.query(
-            "DELETE FROM gm_input WHERE id = {:d}".format(row[0]))
-        log_data('INPUT data: {}'.format(data))
-        command = arg = value = None
-        try:
-            json_command = json.loads(data)
-            command = str(json_command["command"]).upper()
-            if "arg" in json_command:
-                arg = str(json_command["arg"]).upper()
-            if "value" in json_command:
-                value = str(json_command["value"]).upper()
-        except:
-            command = arg = value = None
-            parser = data.split('=')
-            if len(parser) > 1:
-                command = parser[0].upper()
-                parser = parser[1].split(',')
-                if len(parser) > 1:
-                    arg = parser[0].upper()
-                    value = parser[1].upper()
-                else:
-                    value = parser[0].upper()
-            else:
-                log_data('PARSERROR: {}'.format(data))
-                show_message('PARSERROR: {}'.format(data))
-                continue
-        if command == 'TT':
-            try:
-                if int(value):
-                    dbmgr.query('UPDATE gm_control SET timetable_id = ?',
-                                (value,))
-                    show_message('TT CHANGE', 'TT CHANGE: {}'.format(value))
-                    say('Timetable change')
-                    sig_command = show_ack = True
-            except Exception as e:
-                log_data('PARSERROR ({}): {}'.format(data, e))
-        elif command == 'TEMP':
-            try:
-                if int(arg) and float(value):
-                    dbmgr.query(
-                        'UPDATE gm_temp SET temp_c = ? WHERE id = ?',
-                        (value, arg))
-                    sig_command = show_ack = True
-                    show_message('TP CHANGE', 'TP CHANGE ({}): {}'.format(arg, value))
-                    say('Temperature change: ' + value + ' degrees')
-            except Exception as e:
-                log_data('PARSERROR ({}): {}'.format(data, e))
-        elif command == 'LCD':
-            if value == '0':
-                lcd.set_backlight(0,
-                                  datetime.datetime.now() +
-                                  datetime.timedelta(hours=4))
-                say('Display off')
-            else:
-                show_message('LCD ON')
-                say('Display on')
-                lcd.set_backlight(1)
-            show_ack = True
-        elif command == 'MESSAGE':
-            io_status.send_message(value)
-            show_message('', 'MESSAGE: {}'.format(value))
-            say('Message: {}'.format(value))
-            is_status_changed = show_ack = True
-        elif command == 'AMBIENT':
-            if config.MODULE_AMBIENT:
-                try:
-                    if not arg:
-                        arg = 'COLOR'
-                    if arg == 'COLOR':
-                        ambient_ctrl.set_ambient_color(
-                            value,
-                            datetime.datetime.now() +
-                            datetime.timedelta(hours=4))
-                        show_message('AMBIENT', 'AMBIENT COLOR: #{}'.format(value))
-                        say('Ambient color')
-                    elif arg == 'COLOR_HS':
-                        ambient_ctrl.set_ambient_color_hs(
-                            value,
-                            datetime.datetime.now() +
-                            datetime.timedelta(hours=4))
-                        show_message('AMBIENT', 'AMBIENT COLOR_HS: #{}'.format(value))
-                        say('Ambient color')
-                    elif arg == 'BRIGHTNESS':
-                        ambient_ctrl.set_ambient_brightness(value)
-                        show_message('AMBIENT', 'AMBIENT BRIGHTNESS: #{}'.format(value))
-                        say('Ambient brightness')
-                    elif arg == 'STATUS':
-                        ambient_ctrl.set_ambient_on_off(
-                            value == 'ON',
-                            datetime.datetime.now() +
-                            datetime.timedelta(hours=4))
-                        show_message('AMBIENT', 'AMBIENT STATUS: {}'.format(value))
-                        say('Ambient status {}'.format(value))
-                    else:
-                        try:
-                            ambient_ctrl.set_ambient_effect(arg, value,
-                            datetime.datetime.now() +
-                            datetime.timedelta(hours=4))
-                            show_message('AMBIENT', 'AMBIENT {}'.format(arg))
-                            say('Ambient effect')
-                        except Exception as e:
-                            log_data('PARSERROR ({}): {}'.format(data, e))
-                    io_status.set_ambient(ambient_ctrl)
-                except Exception as e:
-                    log_data('PARSERROR ({}): {}'.format(data, e))
-        elif command == 'GATE':
-            # execute gate only once per cycle, and not while another
-            # is running
-            if len(config.BUTTONS):
-                gate_button_index = -1
-                index = 0
-                for button in config.BUTTONS:
-                    if 'GATE' == button[1].upper():
-                        gate_button_index = index
-                        break
-                    index += 1
-                if gate_button_index > -1 and \
-                        not io_status.sw_status[gate_button_index]:
-                    io_status.send_switch_command(gate_button_index)
-                    show_ack = True
-                    show_message('GATE', 'GATE OPEN')
-                    say('Gate open')
-        elif command == 'BUTTON':
-            try:
-                button_no = int(value)
-                # execute switch only once per cycle, and not while another
-                # is running
-                if button_no < len(config.BUTTONS)\
-                        and not io_status.sw_status[button_no]:
-                    io_status.send_switch_command(button_no)
-                    show_ack = True
-                    show_message('BUTTON{}'.format(button_no))
-                    say('Function {}'.format(button_no))
-            except Exception as e:
-                log_data('PARSERROR ({}): {}'.format(data, e))
-                show_message('', 'PARSERROR: {}'.format(data))
-        else:
-            log_data('NOTIMPLEMENTED: {}'.format(data))
-
-        # show ambient ack
-        if config.MODULE_AMBIENT and show_ack:
-            ambient_ctrl.ambient_ack()
-
-        is_status_changed |= sig_command
+    res = command_processor.process_pending()
+    sig_command |= res.sig_command
+    is_status_changed |= res.status_changed
 
 
 def show_message(lcd_message, telegram_message=""):
