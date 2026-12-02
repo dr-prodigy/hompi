@@ -21,10 +21,7 @@ import sys
 import signal
 import time
 import datetime
-import math
 import traceback
-import os
-import holidays
 
 from .config import config
 from tendo import singleton
@@ -35,15 +32,15 @@ from . import db
 from . import hass
 from . import io_data
 from . import mqtt as mqtt_mod
-from . import paths
 from . import pidfile
-from . import resources
 from . import sensors
 from .commands import CommandProcessor
 from .notifier import Notifier
 from .scheduler import TaskScheduler, default_min_tasks, default_sec_tasks
+from .telemetry import TelemetryStore, update_aphorism, update_meteo
 from .thermostat import TemperatureSampler, ThermostatController
-from .utils import log_stdout, log_stderr, LOG_GPIO, LOG_DEBUG, LOG_INFO, LOG_WARN, LOG_ERROR
+from .timetable import TimetableManager
+from .utils import LOG_INFO, log_stderr, log_stdout
 
 io_status = io_data.Status()
 io_system = io_data.SystemInfo()
@@ -54,21 +51,12 @@ mqtt_client = mqtt_mod.MQTT(io_status)
 notifier = Notifier(lcd, io_status)
 temp_sampler = TemperatureSampler()
 thermostat = ThermostatController()
+telemetry = TelemetryStore()
+timetable_mgr = TimetableManager(io_status, io_system, sensor, mqtt_client)
 
-current_status = ''
 sig_command = False
 is_status_changed = True
 is_program_changed = False
-
-try:
-    if config.HOLIDAYS_COUNTRY:
-        holiday_list = holidays.country_holidays(config.HOLIDAYS_COUNTRY)
-    else:
-        log_stdout("HOMPI", "WARN: config.HOLIDAYS_COUNTRY missing, defaulting to IT", LOG_WARN)
-        holiday_list = holidays.IT()
-except Exception:
-    log_stdout("HOMPI", "WARN: config.HOLIDAYS_COUNTRY missing, defaulting to IT", LOG_WARN)
-    holiday_list = holidays.IT()
 
 scheduler = TaskScheduler(
     default_sec_tasks(config.TEST_MODE),
@@ -282,45 +270,11 @@ def init():
 
 
 def meteo():
-    meteo_data = sensor.get_meteo()
-    try:
-        if meteo_data:
-            io_status.place = io_status.weather = ''
-            io_status.ext_temp_c = io_status.humidity = 0
-            io_status.pressure = io_status.wind = 0.0
-
-            io_status.place = meteo_data['name']
-            if len(meteo_data['weather']) > 0:
-                io_status.weather = meteo_data['weather'][0]['main']
-            io_status.ext_temp_c = meteo_data['main']['temp']
-            io_status.humidity = meteo_data['main']['humidity']
-            io_status.pressure = meteo_data['main']['pressure']
-            io_status.wind = meteo_data['wind']['speed']
-        else:
-            # occurs too often: just show a small mark on app (DISABLED!)
-            if False and ' (*)' not in io_status.place:
-                io_status.place += ' (*)'
-    except (KeyError, ValueError):
-        io_status.place = 'Error fetching meteo'
-        log_stderr(traceback.format_exc())
-        log_data('METEOEXC: {}'.format(traceback.format_exc()))
+    update_meteo(io_status, sensor, log_data)
 
 
 def aphorism():
-    aphorism_data = sensor.get_aphorism()
-    try:
-        if aphorism_data:
-            io_status.aphorism_text = aphorism_data['quote'].strip()
-            io_status.aphorism_author = aphorism_data['author'].strip()
-        else:
-            # just show a small mark on app (DISABLED!)
-            if False and io_status.aphorism_text \
-                    and ' (*)' not in io_status.aphorism_text:
-                io_status.aphorism_text += ' (*)'
-    except Exception:
-        io_status.aphorism_text = 'Error fetching aphorism'
-        log_stderr(traceback.format_exc())
-        log_data('APHOEXC: {}'.format(traceback.format_exc()))
+    update_aphorism(io_status, sensor, log_data)
 
 
 def get_temperature():
@@ -356,193 +310,8 @@ def sigterm_handler(signal, frame):
 
 
 def refresh_program(time_):
-    global current_status, is_program_changed
-
-    dbmgr = db.DatabaseManager()
-
-    # refresh heating program
-    row = dbmgr.query(
-        """SELECT
-            ttb.id, ttb.description, ttb.short_description,
-            monday, tuesday, wednesday, thursday, friday, saturday, sunday,
-            pre_holiday, holiday, main_area_id
-        FROM gm_control AS ctl
-        INNER JOIN gm_timetable AS ttb ON ttb.id = ctl.timetable_id""")\
-        .fetchone()
-
-    if holiday_list.get(datetime.datetime.today()):
-        # today is a holiday
-        day_type = row[11]
-    elif holiday_list.get(
-            datetime.datetime.today() + datetime.timedelta(days=1)):
-        # today is a pre-holiday
-        day_type = row[10]
-    else:
-        # normal day
-        day_type = row[datetime.datetime.today().weekday() + 3]
-
-    io_status.main_area_id = row[12] if row[12] else 0
-
-    if io_status.mode_id != row[0]:
-        io_status.mode_id = row[0]
-        io_status.mode_desc = io_status.timetable_desc = row[1]
-        io_status.short_mode_desc = row[2].upper()[0:1]
-        is_program_changed = True
-        log_stdout('HOMPI', 'Timetable: {} ({})'.format(io_status.mode_desc,
-                                          io_status.short_mode_desc))
-        sensor.hompi_slaves_forward_command(io_status.hompi_slaves,
-                                            'TT={}'.format(row[0]))
-
-    row = dbmgr.query(
-        """SELECT
-            tdata.orderby, tdtype.description, time_hhmm, delta_calc_mm,
-            temp.description, temp_c, tdtype.id, tdata.id
-        FROM gm_timetable_day_type AS tdtype
-        INNER JOIN gm_timetable_type_data AS tdata
-            ON tdata.day_type_id = tdtype.id
-        INNER JOIN gm_temp AS temp
-            ON temp.id = tdata.temp_id
-        WHERE tdtype.id = {:d}
-        AND time_hhmm <= {:d}
-        ORDER BY orderby DESC""".format(day_type, time_)
-    ).fetchone()
-
-    tdtypedata_id = row[7]
-    if io_status.day_type_desc != row[1] or \
-            io_status.req_temp_c != row[5] or \
-            io_status.req_start_time != row[2] or \
-            io_status.req_temp_desc != row[4]:
-        orderby = row[0]
-        io_status.day_type_desc = row[1]
-        io_status.req_temp_c = row[5]
-        io_status.req_start_time = row[2]
-        io_status.req_temp_desc = row[4]
-        is_program_changed = True
-        log_stdout('HOMPI', 'Day: {}({:02d}:{:02d}) - Temp({}): {:.2f}°'.format(
-            row[1], datetime.datetime.today().hour,
-            datetime.datetime.today().minute, row[4], row[5]))
-
-        # get next change
-        row = dbmgr.query(
-            """SELECT
-                time_hhmm, delta_calc_mm
-            FROM gm_timetable_day_type AS tdtype
-            INNER JOIN gm_timetable_type_data AS tdata
-                ON tdata.day_type_id = tdtype.id
-            INNER JOIN gm_temp AS temp
-                ON temp.id = tdata.temp_id
-            WHERE tdtype.id = {:d}
-            AND tdata.orderby > {:d}
-            ORDER BY orderby""".format(day_type, orderby)
-        ).fetchone()
-        if row:
-            io_status.req_end_time = row[0]
-        else:
-            io_status.req_end_time = 0000
-        log_stdout('HOMPI', 'Time range: ({:02.0f}:{:02.0f}) - ({:02.0f}:{:02.0f})'.format(
-            math.floor(io_status.req_start_time // 100),
-            io_status.req_start_time - math.floor(
-                io_status.req_start_time // 100) * 100,
-            math.floor(io_status.req_end_time // 100),
-            io_status.req_end_time - math.floor(
-                io_status.req_end_time // 100) * 100
-        ))
-
-    # get MQTT areas (NULL area_id => all areas)
-    # 30/11/2026 - new enabled flag
-    # 0 = disabled
-    # 1 = read-only area
-    # 2 = controlled area
-    if config.MODULE_TRV:
-        min_req_temp_c = max_req_temp_c = io_status.req_temp_c
-        rows = dbmgr.query(
-            """SELECT DISTINCT area.id, area.area_name,
-                    area.mqtt_temp_name, area.mqtt_cur_temp_c_regex, area.mqtt_req_temp_c_regex,
-                    area.temp_calibration, area.mqtt_trv_name, area.mqtt_trv_publish_payload,
-                    temp.temp_c, area.enabled
-                FROM gm_timetable_type_data_area AS tdata_area
-                INNER JOIN gm_area AS area
-                    ON (area.id = tdata_area.area_id OR tdata_area.area_id IS NULL)
-                INNER JOIN gm_temp AS temp
-                    ON temp.id = tdata_area.temp_id
-                WHERE timetable_type_data_id = {:d}
-                AND area.enabled >= 1
-                ORDER BY area.id""".format(tdtypedata_id)
-        ).fetchall()
-
-        # update io_status and MQTT subscriptions
-        for row in rows:
-            registered = True
-            # if not yet registered or program changed => (re)initialize area
-            if row[0] not in io_status.areas or is_program_changed:
-                io_status.areas[row[0]] = {}
-                registered = False
-            area = io_status.areas[row[0]]
-            area["area"] = row[1]
-            area["mqtt_temp_name"] = row[2]
-            area["mqtt_trv_name"] = row[6]
-            # if program changed, (re)initialize req. temp and calibration from DB
-
-            # ignore area if no TRV name or no requested temperature regex available
-            # (= no TRV => temp sensor only)
-            # req_temp_c = float(row[8]) if row[4] and row[6] else 0
-
-            # 30/11/2026 - new enabled flag. set requested temp only on controlled areas
-            # (see status table above)
-            req_temp_c = float(row[8]) if row[9] > 1 else 0
-            temp_calibration = float(row[5])
-            if is_program_changed:
-                # program change: back to non-manual
-                area["manual_set"] = False
-            else:
-                # no program change: keep TRV settings
-                area["manual_set"] = req_temp_c != area["req_temp_c"]
-                req_temp_c = area["req_temp_c"]
-                temp_calibration = area["temp_calibration"]
-
-            # flag as published if no new data
-            area["published"] = \
-                ("req_temp_c" in area.keys() and "temp_calibration" in area.keys() and
-                 area["req_temp_c"] == req_temp_c and area["temp_calibration"] == temp_calibration)
-
-            # set req. temp and calibration
-            area["req_temp_c"] = req_temp_c
-            area["temp_calibration"] = temp_calibration
-
-            # foo temperature
-            if not "cur_temp_c" in area.keys():
-                area["cur_temp_c"] = 999
-
-            # area registration
-            if not registered:
-                mqtt_client.register(row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7])
-
-            # Collect min and max req. temperatures
-            if req_temp_c == 0: continue
-            if req_temp_c < min_req_temp_c: min_req_temp_c = req_temp_c
-            if req_temp_c > max_req_temp_c: max_req_temp_c = req_temp_c
-
-        # Differentiated areas
-        req_area_temps = ''
-        if min_req_temp_c != max_req_temp_c:
-            req_area_temps += '{} / {}'.format(min_req_temp_c, max_req_temp_c)
-        if req_area_temps != io_status.req_area_temps:
-            io_status.req_area_temps = req_area_temps
-            is_program_changed = True
-
-    # refresh temperature presets (exposed on status JSON + system info)
-    rows = dbmgr.query(
-        "SELECT id, description, temp_c FROM gm_temp ORDER BY id")
-    if rows:
-        io_system.temperatures.clear()
-        io_status.temperatures.clear()
-        for row in rows:
-            entry = dict(id=row[0], description=row[1], temp_c=row[2])
-            io_system.temperatures.append(entry)
-            io_status.temperatures.append(entry)
-
-    if is_program_changed:
-        io_data.last_program_change = datetime.datetime.now().isoformat()
+    global is_program_changed
+    is_program_changed |= timetable_mgr.refresh(time_)
 
 
 def trv_keepalive():
@@ -557,26 +326,14 @@ def update_lcd_content(change=False):
 
 
 def init_output():
-    dbmgr = db.DatabaseManager()
-    dbmgr.query("""DELETE FROM `gm_output`""")
-    dbmgr.query("""INSERT INTO `gm_output` (`id`,`data`) VALUES (0,null)""")
+    telemetry.init_output()
 
 
 def update_output():
-    global current_status
-
-    # update status
-    if current_status != io_status.get_output():
-        dbmgr = db.DatabaseManager()
-        io_status.current_image = resources.current_image(str(paths.resolve_under_data(config.IMAGE_PATH)))
-        io_status.last_update = datetime.datetime.now().isoformat()
-        current_status = io_status.get_output()
-        dbmgr.query(
-            """UPDATE gm_output
-            SET data = '{}', last_update = strftime('%s','now')
-            WHERE id = 0""".format(current_status.replace('\'', '\'\'')))
-        log_stdout('HOMPI', 'New output: ' + current_status.replace('\n', ''))
-        update_lcd_content(change=False)
+    telemetry.update_output(
+        io_status,
+        on_change_fn=lambda: update_lcd_content(change=False),
+    )
 
 
 command_processor = CommandProcessor(
@@ -600,45 +357,7 @@ def say(message, say_status=False):
 
 
 def log_data(event):
-    if not config.MODULE_DB_LOG:
-        return
-
-    try:
-        description = ''
-        if not event:
-            event = 'null'
-        else:
-            if event == '.':
-                # log all temperatures
-                for id, data in io_status.hompi_slaves.items():
-                    description += str(data['int_temp_c']) + ';'
-            event = "'{}'".format(event.replace('\'', '\'\''))
-
-        if not description:
-            if config.TEST_MODE:
-                description = "'{}'".format(
-                    io_status.get_output().replace('\'', '\'\''))
-            else:
-                description = 'null'
-        else:
-            # remove last ; and add quotes
-            description = "'{}'".format(description[:-1])
-
-        int_temp_c = io_status.int_temp_c
-        ext_temp_c = io_status.ext_temp_c if config.MODULE_METEO else 0
-        dbmgr = db.DatabaseManager()
-        dbmgr.query("""
-            INSERT INTO gm_log
-            (datetime, int_temp_c, ext_temp_c, req_temp_c, event, description)
-            VALUES (strftime('%s','now'), {:f}, {:f}, {:f}, {}, {})
-            """.format(int_temp_c, ext_temp_c,
-                       io_status.req_temp_c, event, description))
-        log_stdout('HOMPI', 'DB log: {}'.format(event))
-    except (KeyboardInterrupt, SystemExit):
-        raise
-    except Exception as e:
-        log_stderr('log_data error: {}'.format(e))
-        time.sleep(1)
+    telemetry.log_data(io_status, event)
 
 
 
