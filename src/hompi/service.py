@@ -27,11 +27,8 @@ import math
 import traceback
 import os
 import holidays
-import shlex
-import subprocess
 
 import random
-import socket
 
 from .config import config
 from tendo import singleton
@@ -46,7 +43,8 @@ from . import paths
 from . import pidfile
 from . import resources
 from . import sensors
-from .utils import os_async_command
+from .notifier import Notifier
+from .scheduler import TaskScheduler, default_min_tasks, default_sec_tasks
 from .utils import log_stdout, log_stderr, LOG_GPIO, LOG_DEBUG, LOG_INFO, LOG_WARN, LOG_ERROR
 
 io_status = io_data.Status()
@@ -55,6 +53,7 @@ sensor = sensors.Sensors()
 lcd = dashboard.Dashboard()
 ambient_ctrl = ambient_mod.Ambient()
 mqtt_client = mqtt_mod.MQTT(io_status)
+notifier = Notifier(lcd, io_status)
 
 TEST_DELTA_EXT_INT_FACTOR = .001
 TEST_DELTA_THERMO_ON_TEMP_C = .03
@@ -63,7 +62,6 @@ sig_command = False
 is_status_changed = True
 is_program_changed = False
 
-initial_time = datetime.datetime.now()
 sig_switch_timeout = [datetime.datetime.now()]*len(config.BUTTONS)
 
 temp = temp_avg_accu = temp_avg_sum = 0.0
@@ -81,31 +79,15 @@ except Exception:
     log_stdout("HOMPI", "WARN: config.HOLIDAYS_COUNTRY missing, defaulting to IT", LOG_WARN)
     holiday_list = holidays.IT()
 
-task_every_secs = {
-    'hompi_ext_refresh': 61.0,
-    'update_lcd_content': 11.0,
-    'get_temp': 20.0 if config.TEST_MODE == 0 else 5.0,
-    'get_meteo': 300.0,      #  5 mins
-    'get_aphorism': 3601.0,  # 60 mins
-    'refresh': 600.0,        # 10 mins (multiple of get_temp)
-    'trv_keepalive': 1200.0, # 20 mins
-    'reiterate': 120.0,      #  2 mins
-    'update_temp': 80.0 if config.TEST_MODE == 0 else 20.0,
-    'update_io': 10.0,
-}
-
-task_every_mins = {
-    'log': 15.0
-}
-
-task_at_secs = {}
-task_at_mins = {}
+scheduler = TaskScheduler(
+    default_sec_tasks(config.TEST_MODE),
+    default_min_tasks(),
+)
 
 sighup_refresh = True
 
 def run_loop():
     global sig_command, sighup_refresh, is_status_changed, is_program_changed, lcd
-    global initial_time
     global temp, temp_avg_accu, temp_avg_counter, temp_avg_sum
     global log_temp_avg_accu, log_temp_avg_counter, log_temp_avg_sum
 
@@ -128,8 +110,7 @@ def run_loop():
         try:
             # save cycle start time
             cycle_start_time = datetime.datetime.now()
-            secs_elapsed = round(
-                (cycle_start_time - initial_time).total_seconds())
+            secs_elapsed = scheduler.elapsed_secs(cycle_start_time)
             # time in the day
             current_time = datetime.datetime.today().hour * 100 + \
                 datetime.datetime.today().minute
@@ -143,20 +124,20 @@ def run_loop():
 
             # *** OPERATIONS NOT DONE ON REFRESH *** - START
             # update external hompis / sensors
-            if secs_elapsed >= task_at_secs['hompi_ext_refresh']:
+            if scheduler.is_due('hompi_ext_refresh', secs_elapsed):
                 sensor.hompi_slaves_refresh(io_status.hompi_slaves)
                 sensor.hompi_ext_sensors_refresh(io_status.hompi_ext_sensors)
 
             # update I/O: meteo
-            if config.MODULE_METEO and secs_elapsed >= task_at_secs['get_meteo']:
+            if config.MODULE_METEO and scheduler.is_due('get_meteo', secs_elapsed):
                 meteo()
 
             # aphorism
-            if config.MODULE_APHORISM and secs_elapsed >= task_at_secs['get_aphorism']:
+            if config.MODULE_APHORISM and scheduler.is_due('get_aphorism', secs_elapsed):
                 aphorism()
 
             # re-iterate things
-            if secs_elapsed >= task_at_secs['reiterate']:
+            if scheduler.is_due('reiterate', secs_elapsed):
                 # restart LCD
                 lcd.refresh_display(io_status)
                 # ambient color
@@ -169,11 +150,11 @@ def run_loop():
                     io_status.int_temp_c = 0.0
 
             # get temperature
-            if config.MODULE_TEMP and secs_elapsed >= task_at_secs['get_temp']:
+            if config.MODULE_TEMP and scheduler.is_due('get_temp', secs_elapsed):
                 get_temperature()
 
             # update temperature
-            if secs_elapsed >= task_at_secs['update_temp']:
+            if scheduler.is_due('update_temp', secs_elapsed):
                 # save new temperature (if valid)
                 if config.MODULE_TEMP and temp_avg_sum != 0:
                     io_status.int_temp_c = round(temp_avg_accu / temp_avg_sum, 2)
@@ -186,35 +167,35 @@ def run_loop():
             # *** OPERATIONS NOT DONE ON REFRESH *** - END
 
             # update I/O (ack occurring here gets ambient control)
-            if secs_elapsed >= task_at_secs['update_io'] or sighup_refresh:
+            if scheduler.is_due('update_io', secs_elapsed) or sighup_refresh:
                 process_input()
                 # after a sighup refresh, reschedule task forward (see below!)
 
             # refresh program
-            if secs_elapsed >= task_at_secs['refresh'] or sighup_refresh:
+            if scheduler.is_due('refresh', secs_elapsed) or sighup_refresh:
                 refresh_program(current_time)
                 # after a sighup refresh, reschedule task forward
-                task_at_secs['refresh'] = secs_elapsed
+                scheduler.reschedule_from('refresh', secs_elapsed)
 
             # TRV keepalive
-            if config.MODULE_TRV and (config.TRV_KEEPALIVE and secs_elapsed >= task_at_secs['trv_keepalive'] or sighup_refresh):
+            if config.MODULE_TRV and (config.TRV_KEEPALIVE and scheduler.is_due('trv_keepalive', secs_elapsed) or sighup_refresh):
                 trv_keepalive()
 
             # compute status (heating, switches, ...)
             is_status_changed |= compute_status()
 
             # update I/O: output, HASS and MQTT areas
-            if secs_elapsed >= task_at_secs['update_io'] or is_status_changed or sighup_refresh:
+            if scheduler.is_due('update_io', secs_elapsed) or is_status_changed or sighup_refresh:
                 update_output()
                 if config.MODULE_TRV:
                     mqtt_client.update_areas()
                 if config.MODULE_HASS:
                     hass.publish_status(io_status, io_system, ambient_ctrl)
                 # after a sighup refresh, reschedule task forward
-                task_at_secs['update_io'] = secs_elapsed
+                scheduler.reschedule_from('update_io', secs_elapsed)
 
             # log data (check task_at_mins)
-            if (datetime.datetime.now().minute == task_at_mins['log'] or sighup_refresh) and log_temp_avg_sum > 0:
+            if (scheduler.is_min_due('log', datetime.datetime.now().minute) or sighup_refresh) and log_temp_avg_sum > 0:
                 if config.MODULE_TEMP:
                     io_status.int_temp_c = round(log_temp_avg_accu / log_temp_avg_sum, 2)
                     if config.MODULE_TRV:
@@ -225,7 +206,7 @@ def run_loop():
                 log_data('refreshing' if sighup_refresh else '.')
 
             # update LCD message (NOT ON REFRESH)
-            if secs_elapsed >= task_at_secs['update_lcd_content']:
+            if scheduler.is_due('update_lcd_content', secs_elapsed):
                 update_lcd_content(True)
 
         except (KeyboardInterrupt, SystemExit):
@@ -248,15 +229,7 @@ def run_loop():
             sighup_refresh = is_status_changed = is_program_changed = False
 
             # update scheduled tasks (skip any lost task)
-            for task in task_every_secs.keys():
-                while secs_elapsed >= task_at_secs[task]:
-                    task_at_secs[task] += task_every_secs[task]
-
-            for task in task_every_mins.keys():
-                if datetime.datetime.now().minute == task_at_mins[task]:
-                    task_at_mins[task] += task_every_mins[task]
-                    while task_at_mins[task] >= 60:
-                        task_at_mins[task] -= 60
+            scheduler.advance(secs_elapsed, datetime.datetime.now().minute)
 
             if config.MODULE_AMBIENT:
                 # sync ambient
@@ -308,7 +281,7 @@ def run_loop():
 
 # initialize DB, I/O, signal handlers, tasks, message
 def init():
-    global temp, initial_time, sig_switch_timeout
+    global temp, sig_switch_timeout
 
     # migrate DB
     db.migrate()
@@ -331,18 +304,8 @@ def init():
         if row:
             temp = row[0] - config.HEATING_THRESHOLD + .05
 
-    initial_time = datetime.datetime.now()
-
     # reset scheduled tasks
-    for task in task_every_secs.keys():
-        task_at_secs[task] = 0
-
-    for task in task_every_mins.keys():
-        task_at_mins[task] = math.ceil(
-            datetime.datetime.now().minute / task_every_mins[task]) \
-                             * task_every_mins[task]
-        while task_at_mins[task] >= 60:
-            task_at_mins[task] -= 60
+    scheduler.reset()
 
     # reset message
     io_status.reset_message()
@@ -413,8 +376,8 @@ def get_temperature():
         log_stderr('Temp sensor error: received {}'.format(temp))
     else:
         # accumulate temperature read
-        temp_avg_counter += 1 + (.5 / task_every_secs['update_io'] /
-                                 task_every_secs['get_temp'])
+        temp_avg_counter += 1 + (.5 / scheduler.every_secs['update_io'] /
+                                 scheduler.every_secs['get_temp'])
         temp_avg_sum += temp_avg_counter
         temp_avg_accu += temp * temp_avg_counter
         log_temp_avg_counter = 1
@@ -934,36 +897,11 @@ def process_input():
 
 
 def show_message(lcd_message, telegram_message=""):
-    log_stdout('HOMPI', 'Message: [{}] - {}'.format(lcd_message, telegram_message), LOG_INFO)
-    if config.ENABLE_TELEGRAM:
-        if telegram_message == "":
-            telegram_message = lcd_message
-        if telegram_message != "":
-            telegram_message = "{}: {}".format(
-                socket.gethostname(), telegram_message)
-            os_async_command(
-                [
-                    'telegram',
-                    '-t', str(config.TELEGRAM_TOKEN or ''),
-                    '-c', str(config.TELEGRAM_CHATID or ''),
-                    telegram_message,
-                ]
-            )
-    if lcd_message != "":
-        lcd.show_command(lcd_message)
+    notifier.show_message(lcd_message, telegram_message)
 
 
-def say(message, say_status = False):
-    if config.MODULE_SPEECH:
-        message = 'HOMPI - ' + message \
-            + (' - ' + io_status.get_status_text() if say_status else '')
-        log_stdout('HOMPI', 'saying: {}'.format(message), LOG_INFO)
-        try:
-            tokens = shlex.split(config.SPEECH_COMMAND)
-            cmd = [t.replace('{}', message) for t in tokens]
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception as exc:
-            log_stderr('say() error: {}'.format(exc))
+def say(message, say_status=False):
+    notifier.say(message, say_status=say_status)
 
 
 def log_data(event):

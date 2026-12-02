@@ -26,7 +26,7 @@ def test_show_message_telegram_passes_argument_list(monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_TOKEN", "token123")
     monkeypatch.setattr(config, "TELEGRAM_CHATID", "chat456")
 
-    with patch("hompi.service.os_async_command") as mock_cmd:
+    with patch("hompi.notifier.os_async_command") as mock_cmd:
         service.show_message("Test message", 'Message with "quotes" & $(whoami)')
         mock_cmd.assert_called_once()
         args = mock_cmd.call_args[0][0]
@@ -45,7 +45,7 @@ def test_say_passes_tokenized_args_without_shell(monkeypatch):
         config, "SPEECH_COMMAND", 'espeak -vit+m3 -s150 -k10 "{}"'
     )
 
-    with patch("hompi.service.subprocess.Popen") as mock_popen:
+    with patch("hompi.notifier.subprocess.Popen") as mock_popen:
         service.say('Test speech with "quotes"; rm -rf /')
         mock_popen.assert_called_once()
         cmd = mock_popen.call_args[0][0]
